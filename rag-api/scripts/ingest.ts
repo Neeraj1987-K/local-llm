@@ -15,6 +15,10 @@ try {
   console.error("Ingest failed:", e?.message ?? e);
   process.exitCode = 1;
 } finally {
-  await terminateOcr().catch(() => {});
-  process.exit();
+  try {
+    await terminateOcr();
+  } catch (e) {
+    console.error("Failed to stop OCR:", e instanceof Error ? e.message : e);
+    process.exitCode = 1;
+  }
 }
