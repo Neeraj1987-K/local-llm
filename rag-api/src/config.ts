@@ -45,7 +45,7 @@ export const claude = {
   timeoutMs: 60_000,
   // Haiku 5.5 prices per token. Update both if you change CLAUDE_MODEL.
   priceInPerToken: 0.10 / 1_000_000,
-priceOutPerToken: 0.50 / 1_000_000,
+  priceOutPerToken: 0.50 / 1_000_000,
 };
 
 export const limits = {

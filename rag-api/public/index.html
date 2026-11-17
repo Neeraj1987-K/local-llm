@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Document Assistant</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="chat-page">
+  <main class="chat">
+    <header class="chat-header">
+      <h1>Document Assistant</h1>
+      <p>Ask a question and I’ll answer from our documents.</p>
+    </header>
+
+    <div id="messages" class="messages" aria-live="polite"></div>
+
+    <form id="form" class="composer" autocomplete="off">
+      <textarea id="input" rows="1" maxlength="500" placeholder="Ask a question…" aria-label="Your question" required></textarea>
+      <button id="send" type="submit">Send</button>
+    </form>
+    <p class="hint">Answers come only from the uploaded documents and may be incomplete.</p>
+  </main>
+  <script src="/chat.js" defer></script>
+</body>
+</html>

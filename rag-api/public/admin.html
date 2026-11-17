@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Admin · Document Assistant</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin-page">
+  <div class="admin">
+    <header class="admin-header">
+      <h1>Admin <span class="badge">admin</span></h1>
+      <nav>
+        <a href="/">Open chat</a>
+        <button id="logout" class="btn secondary" type="button" hidden>Log out</button>
+      </nav>
+    </header>
+
+    <!-- Login -->
+    <section id="login" class="panel narrow">
+      <h2>Admin login</h2>
+      <form id="login-form" autocomplete="off">
+        <label for="key">Admin key</label>
+        <input id="key" type="password" autocomplete="off" required>
+        <button class="btn" type="submit">Log in</button>
+        <p id="login-msg" class="note error" role="alert"></p>
+      </form>
+    </section>
+
+    <!-- Dashboard -->
+    <div id="app" hidden>
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Status</h2>
+          <button id="refresh" class="btn secondary" type="button">Refresh</button>
+        </div>
+        <dl id="status" class="status"></dl>
+      </section>
+
+      <section class="panel">
+        <h2>Upload documents</h2>
+        <form id="upload-form">
+          <input id="files" type="file" multiple accept=".pdf,.txt,.md,.csv,.png,.jpg,.jpeg,.bmp,.webp">
+          <p class="note">Up to 5 files, 15 MB each. PDF, TXT, MD, CSV, PNG, JPG, BMP or WebP.</p>
+          <button class="btn" type="submit">Upload and reindex</button>
+        </form>
+        <div id="upload-msg" class="note" role="status"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Index</h2>
+        <div class="actions">
+          <button id="reindex" class="btn" type="button">Reindex</button>
+          <button id="reindex-force" class="btn danger" type="button">Full rebuild</button>
+        </div>
+        <p class="note">Reindex reuses the cache when nothing changed. Full rebuild re-embeds everything and can take a while.</p>
+        <div id="index-msg" class="note" role="status"></div>
+      </section>
+
+      <section class="panel">
+        <h2>Files</h2>
+        <ul id="files-list" class="files"></ul>
+      </section>
+    </div>
+  </div>
+  <script src="/admin.js" defer></script>
+</body>
+</html>
