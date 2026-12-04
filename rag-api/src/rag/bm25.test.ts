@@ -1,0 +1,16 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildBm25, bm25Search, tokenize } from "./bm25";
+
+test("BM25 ranks exact matching terms above unrelated text", () => {
+  const index = buildBm25([
+    "The company revenue grew by twelve percent.",
+    "Weather forecasts predict rain tomorrow.",
+  ]);
+  const results = bm25Search(index, "company revenue");
+  assert.ok((results.get(0) ?? 0) > (results.get(1) ?? 0));
+});
+
+test("tokenize removes stop words and ignores one-character terms", () => {
+  assert.deepEqual(tokenize("The A policy and revenue"), ["policy", "revenue"]);
+});

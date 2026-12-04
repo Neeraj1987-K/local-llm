@@ -25,7 +25,7 @@ export const indexing = {
   ocrDpi: 150,
   ocrLang: "eng",
   minTextPerPage: 30,   // fewer characters than this on a PDF page => treat as scanned
-  maxPdfPages: 600,
+  maxPdfPages: 300,
 };
 
 export const embedding = {
@@ -35,17 +35,18 @@ export const embedding = {
 };
 
 export const retrieval = {
-  topK: 5,
-  maxTopK: 8,
-  minScore: 0.4, // cosine similarity floor; tune on your own documents
+  topK: 10,
+  maxTopK: 14,
+  minScore: 0.3, // cosine floor, loosened so indirect questions aren't cut off; tune with /debug/search
 };
 
 export const claude = {
   maxOutputTokens: 600,
   timeoutMs: 60_000,
-  // Haiku 5.5 prices per token. Update both if you change CLAUDE_MODEL.
-  priceInPerToken: 0.10 / 1_000_000,
-  priceOutPerToken: 0.50 / 1_000_000,
+  rewriteModel: "claude-haiku-5-5", // cheap model used only to rewrite search queries
+  // Haiku 5.5 prices per token. If you switch CLAUDE_MODEL, update both.
+  priceInPerToken: 0.1 / 1_000_000,
+  priceOutPerToken: 0.5 / 1_000_000,
 };
 
 export const limits = {

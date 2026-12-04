@@ -94,8 +94,6 @@
 
   async function ask(question, bot, signal, allowKeyPrompt = true) {
     const headers = { "Content-Type": "application/json" };
-    const key = sessionStorage.getItem("chatKey");
-    if (key) headers.Authorization = "Bearer " + key;
 
     const res = await fetch("/ask/events", {
       method: "POST",
@@ -103,15 +101,6 @@
       body: JSON.stringify({ question, show_sources: true }),
       signal,
     });
-
-    // Only relevant if you set CHAT_API_KEYS on the server.
-    if (res.status === 401 && allowKeyPrompt) {
-      const k = window.prompt("This assistant needs an access key. Enter it here:");
-      if (k) {
-        sessionStorage.setItem("chatKey", k.trim());
-        return ask(question, bot, signal, false);
-      }
-    }
     if (!res.ok) {
       let msg = "";
       try { msg = (await res.json()).error; } catch { /* not JSON */ }

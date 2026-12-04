@@ -1,10 +1,12 @@
 import fs from "node:fs/promises";
 import { paths } from "../config";
 import type { Index } from "../types";
+import { buildBm25, type Bm25 } from "./bm25";
 
 /** The one place that holds the live index and indexing status. */
 export const store = {
   index: { chunks: [], vecs: new Float32Array(0), dim: 0 } as Index,
+  bm25: null as Bm25 | null,
   indexing: false,
   lastError: null as string | null,
   lastIndexed: null as number | null,
@@ -13,8 +15,9 @@ export const store = {
 export const isReady = () =>
   store.index.chunks.length > 0 && store.index.vecs.length === store.index.chunks.length * store.index.dim;
 
-/** Replace the index in one assignment so queries never see a half-built one. */
+/** Replace the index in one synchronous step so queries never see a half-built one. */
 export function swapIndex(idx: Index) {
+  store.bm25 = buildBm25(idx.chunks.map((c) => c.text)); // rebuilt in memory on every load; cheap
   store.index = idx;
   store.lastIndexed = Date.now();
 }

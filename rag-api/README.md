@@ -113,7 +113,7 @@ npm start
 |---|---|---|
 | `ANTHROPIC_API_KEY` | yes | Claude API key from the Claude Console. Billed per token. |
 | `ADMIN_API_KEY` | yes | At least 32 characters. Protects `/status`, `/files`, `/reindex`, `/upload`. |
-| `CHAT_API_KEYS` | no | Comma-separated. If set, `/ask*` requires `Authorization: Bearer <one of them>`. If empty, `/ask*` is public (still limited). |
+| `CHAT_API_KEYS` | no | Deprecated. `/ask*` is public regardless of this value. |
 | `ALLOWED_ORIGINS` | yes | Comma-separated browser origins allowed by CORS. |
 | `CLAUDE_MODEL` | no | Default `claude-haiku-5-5`. If you change it, update the prices in `config.ts`. |
 | `DAILY_BUDGET_USD` | no | Default 2. Hard daily cap on Claude spend as seen by this process. |
@@ -143,8 +143,8 @@ file names, URL-encoded, comma-separated (use `decodeURIComponent` on each).
 **`POST /ask/events`** (Server-Sent Events)
 Same request. Events: `status`, `sources`, `heartbeat` (every 3 s), `token` (`{text}`), `done`, `error`.
 
-All `/ask*` endpoints are protected by: per-IP burst limit (8/min) and daily limit (100/day), optional chat
-keys, a concurrent-request cap (5), and the daily budget.
+All `/ask*` endpoints are protected by: per-IP burst limit (8/min) and daily limit (100/day), a
+concurrent-request cap (5), and the daily budget. Chat access is public.
 Status codes: 400 invalid request, 401 bad key, 429 rate limited, 503 index building or busy or budget reached.
 
 ### Admin (send `Authorization: Bearer <ADMIN_API_KEY>`)

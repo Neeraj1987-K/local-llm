@@ -1,13 +1,16 @@
 import { Router } from "express";
 import multer from "multer";
+import { z } from "zod";
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { paths, fileTypes, limits, embedding } from "../config";
+import { paths, fileTypes, limits, embedding, retrieval } from "../config";
 import { env } from "../env";
 import { store, isReady } from "../rag/store";
 import { reindex } from "../ingestion/indexer";
 import { listFiles, hashBuffer, safeFileName, sniffOk } from "../ingestion/files";
+import { retrieveMany } from "../rag/retriever";
+import { rewriteQuery } from "../rag/claude";
 import { requireAdmin } from "../security/auth";
 import { adminFails } from "../security/rateLimits";
 import { spentTodayUsd } from "../security/budget";
@@ -15,8 +18,7 @@ import { spentTodayUsd } from "../security/budget";
 const router = Router();
 
 // adminFails + requireAdmin are listed on every route as separate arguments (not as an array)
-// so TypeScript can infer the types of req/res/next. They are per route, not router.use,
-// so they never touch other routes mounted at "/".
+// so TypeScript can infer the types of req/res/next.
 
 router.get("/status", adminFails, requireAdmin, (_req, res) => {
   const counts = new Map<string, number>();
@@ -43,6 +45,33 @@ router.post("/reindex", adminFails, requireAdmin, (req, res) => {
   if (store.indexing) return void res.status(409).json({ error: "Indexing already in progress." });
   void reindex(req.query.force === "true");
   res.status(202).json({ message: "Reindexing started. Poll /status." });
+});
+
+const round = (n: number) => Math.round(n * 1e4) / 1e4;
+
+// Shows exactly which chunks a question retrieves (never calls the answering model).
+router.post("/debug/search", adminFails, requireAdmin, async (req, res, next) => {
+  try {
+    const p = z
+      .object({ question: z.string().trim().min(1).max(500), top_k: z.number().int().min(1).max(20).default(10) })
+      .safeParse(req.body);
+    if (!p.success) return void res.status(400).json({ error: "Invalid request." });
+    if (!isReady()) return void res.status(503).json({ error: "Index not ready." });
+
+    const queries = [p.data.question, ...(await rewriteQuery(p.data.question))]; // tiny Haiku call
+    const hits = await retrieveMany(queries, p.data.top_k, { debug: true });
+    res.json({
+      queries,
+      min_score: retrieval.minScore,
+      results: hits.map((h) => ({
+        file: h.file,
+        cosine: round(h.score),
+        bm25: h.bm25 ? round(h.bm25) : null,
+        passes_floor: h.score >= retrieval.minScore,
+        text: h.text,
+      })),
+    });
+  } catch (e) { next(e); }
 });
 
 const upload = multer({

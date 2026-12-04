@@ -1,7 +1,8 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { retrieval, limits } from "../config";
-import { retrieve, sourcesOf } from "../rag/retriever";
+import { sourcesOf } from "../rag/retriever";
+import { search } from "../rag/search";
 import { buildPrompt, NO_ANSWER } from "../rag/prompt";
 import { ask, streamAnswer, isAbort } from "../rag/claude";
 import { store, isReady } from "../rag/store";
@@ -44,7 +45,7 @@ router.post("/", async (req, res, next) => {
   try {
     const body = gate(req, res);
     if (!body) return;
-    const hits = await retrieve(body.question, body.top_k ?? retrieval.topK);
+    const hits = await search(body.question, body.top_k ?? retrieval.topK);
     if (!hits.length) return void res.json({ answer: NO_ANSWER, sources: [] });
     const answer = await ask(buildPrompt(body.question, hits));
     res.json({ answer, sources: body.show_sources ? sourcesOf(hits) : [] });
@@ -56,7 +57,7 @@ router.post("/stream", async (req, res, next) => {
   try {
     const body = gate(req, res);
     if (!body) return;
-    const hits = await retrieve(body.question, body.top_k ?? retrieval.topK);
+    const hits = await search(body.question, body.top_k ?? retrieval.topK);
     res.status(200).set({
       "Content-Type": "text/plain; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
@@ -99,7 +100,7 @@ router.post("/events", async (req, res) => {
 
   try {
     send("status", { step: "searching", message: "Searching your documents" });
-    const hits = await retrieve(body.question, body.top_k ?? retrieval.topK);
+    const hits = await search(body.question, body.top_k ?? retrieval.topK);
     if (body.show_sources) send("sources", sourcesOf(hits));
 
     if (!hits.length) {
