@@ -21,7 +21,8 @@ export const isReady = () =>
 export function swapIndex(idx: Index) {
   store.bm25 = buildBm25(idx.chunks.map((c) => c.text)); // rebuilt in memory on every load; cheap
   const hash = createHash("sha256").update(embedding.model);
-  for (const chunk of idx.chunks) hash.update(chunk.file).update("\0").update(chunk.text).update("\0");
+  for (const chunk of idx.chunks) hash.update(chunk.file).update("\0").update(chunk.text).update("\0")
+    .update(chunk.jurisdiction).update("\0").update(chunk.states.join("|")).update("\0");
   store.indexVersion = hash.digest("hex");
   store.index = idx;
   store.lastIndexed = Date.now();

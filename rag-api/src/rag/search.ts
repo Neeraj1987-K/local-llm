@@ -2,6 +2,7 @@ import { retrieval } from "../config";
 import type { Hit } from "../types";
 import { rewriteQuery } from "./claude";
 import { retrieveMany } from "./retriever";
+import { detectJurisdiction } from "./jurisdiction";
 
 const rewriteCache = new Map<string, string[]>();
 
@@ -15,5 +16,17 @@ export async function search(question: string, topK = retrieval.topK): Promise<H
     rewriteCache.set(cacheKey, extra);
   }
   const queries = [question, ...extra.filter((q) => q.toLowerCase() !== question.toLowerCase())];
-  return retrieveMany(queries, topK);
+  const jurisdiction = detectJurisdiction(question);
+
+  if (jurisdiction.kind === "ambiguous") return [];
+  if (jurisdiction.kind === "single") {
+    const stateHits = await retrieveMany(queries, topK, {
+      jurisdiction: { kind: "state", states: jurisdiction.states },
+    });
+    if (stateHits.length) return stateHits;
+  }
+
+  return retrieveMany(queries, topK, {
+    jurisdiction: { kind: "central" },
+  });
 }

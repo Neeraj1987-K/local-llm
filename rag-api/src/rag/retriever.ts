@@ -4,6 +4,7 @@ import type { Hit, SourceRef } from "../types";
 import { embedQuery } from "./embeddings";
 import { bm25Search } from "./bm25";
 import { store } from "./store";
+import { isStateEligible, type JurisdictionFilter } from "./jurisdiction";
 
 const POOL = 30;  // candidates taken from each ranking before merging
 const RRF_K = 60; // reciprocal-rank-fusion constant
@@ -17,7 +18,7 @@ const RRF_K = 60; // reciprocal-rank-fusion constant
 export async function retrieveMany(
   queries: string[],
   topK = retrieval.topK,
-  opts: { debug?: boolean } = {}
+  opts: { debug?: boolean; jurisdiction?: JurisdictionFilter } = {}
 ): Promise<Hit[]> {
   const { chunks, vecs, dim } = store.index; // snapshot: a swap mid-query can't affect us
   const n = chunks.length;
@@ -51,6 +52,36 @@ export async function retrieveMany(
     if (qi === 0) kwRank.slice(0, 3).forEach((id) => topKeyword.add(id));
   }
 
+  const jurisdiction = opts.jurisdiction ?? { kind: "all" } as JurisdictionFilter;
+
+  for (let id = 0; id < n; id++) {
+    const metadata = chunks[id];
+    if (jurisdiction.kind === "state" && !isStateEligible(metadata, jurisdiction.states)) {
+      fused.delete(id);
+      continue;
+    }
+    if (jurisdiction.kind === "central" && metadata.jurisdiction === "state") {
+      fused.delete(id);
+      continue;
+    }
+
+    if (jurisdiction.kind === "state" && jurisdiction.states.some((state) => metadata.states.includes(state))) {
+      fused.set(id, (fused.get(id) ?? 0) + 0.03);
+    }
+
+    const combinedQuery = queries.join(" ").toUpperCase();
+    const normalizedQuery = combinedQuery.replace(/[- ]+/g, "-");
+    if (metadata.forms.some((form) => combinedQuery.includes(form) || normalizedQuery.includes(form))) {
+      fused.set(id, (fused.get(id) ?? 0) + 0.08);
+    }
+    if (metadata.gstCodes.some((code) => new RegExp(`\\b${code}[A-Z]{5}`, "i").test(combinedQuery))) {
+      fused.set(id, (fused.get(id) ?? 0) + 0.08);
+    }
+    if (metadata.sections.some((section) => combinedQuery.includes(section))) {
+      fused.set(id, (fused.get(id) ?? 0) + 0.05);
+    }
+  }
+
   const ranked = [...fused.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
   const keep = opts.debug
     ? ranked
@@ -71,6 +102,13 @@ export async function retrieveMany(
     text: chunks[id].text,
     score: bestCos[id],
     bm25: bestKw.get(id),
+    jurisdiction: {
+      jurisdiction: chunks[id].jurisdiction,
+      states: chunks[id].states,
+      gstCodes: chunks[id].gstCodes,
+      forms: chunks[id].forms,
+      sections: chunks[id].sections,
+    },
   }));
 }
 

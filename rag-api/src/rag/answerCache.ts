@@ -6,12 +6,14 @@ import { embedQuery } from "./embeddings";
 import { SYSTEM_PROMPT } from "./prompt";
 import { findAnswerCacheMatch, normalizeQuestion, type AnswerCacheEntry } from "./answerCacheMatching";
 import { store } from "./store";
+import { detectJurisdiction, jurisdictionKey } from "./jurisdiction";
 
 const policyVersion = createHash("sha256")
   .update(SYSTEM_PROMPT)
   .update(embedding.model)
   .update(claude.maxAnswerWords.toString())
   .update(process.env.CLAUDE_MODEL ?? "")
+  .update("jurisdiction-v1")
   .digest("hex");
 
 let loadedEntries: AnswerCacheEntry[] | null = null;
@@ -76,10 +78,12 @@ export async function findCachedAnswer(question: string, topK: number): Promise<
     entry.policyVersion === policyVersion &&
     entry.topK === topK
   );
+  const key = jurisdictionKey(detectJurisdiction(question));
+  const jurisdictionEntries = entries.filter((entry) => (entry.jurisdictionKey ?? "") === key);
   const normalized = normalizeQuestion(question);
-  const exact = entries.find((entry) => entry.normalizedQuestion === normalized);
+  const exact = jurisdictionEntries.find((entry) => entry.normalizedQuestion === normalized);
   if (exact) return exact;
-  if (!entries.length) return null;
+  if (!jurisdictionEntries.length) return null;
 
   try {
     const vector = await embedQuery(question);
@@ -91,7 +95,8 @@ export async function findCachedAnswer(question: string, topK: number): Promise<
       policyVersion,
       topK,
       cacheConfig.minSimilarity,
-      cacheConfig.minMargin
+      cacheConfig.minMargin,
+      key
     );
   } catch (error) {
     console.warn("[answer-cache] Could not embed question for semantic lookup; using normal retrieval.", error);
@@ -118,6 +123,7 @@ export async function saveAnswerToCache(question: string, answer: string, hits: 
       indexVersion: store.indexVersion,
       policyVersion,
       topK,
+      jurisdictionKey: jurisdictionKey(detectJurisdiction(question)),
       createdAt: Date.now(),
     };
     const currentEntries = (loadedEntries ?? entries).filter((entry) =>

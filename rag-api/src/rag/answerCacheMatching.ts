@@ -9,6 +9,7 @@ export type AnswerCacheEntry = {
   indexVersion: string;
   policyVersion: string;
   topK: number;
+  jurisdictionKey?: string;
   createdAt: number;
 };
 
@@ -35,13 +36,15 @@ export function findAnswerCacheMatch(
   policyVersion: string,
   topK: number,
   minSimilarity: number,
-  minMargin: number
+  minMargin: number,
+  jurisdictionKey?: string
 ): AnswerCacheEntry | null {
   const normalized = normalizeQuestion(question);
   const valid = entries.filter((entry) =>
     entry.indexVersion === indexVersion &&
     entry.policyVersion === policyVersion &&
     entry.topK === topK &&
+    (entry.jurisdictionKey ?? "") === (jurisdictionKey ?? "") &&
     entry.answer.trim() &&
     entry.questionVector.length === questionVector.length
   );

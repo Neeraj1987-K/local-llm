@@ -12,6 +12,8 @@ import { chatAuth } from "../security/auth";
 import { chatBurst, chatDaily } from "../security/rateLimits";
 import { concurrencyGuard } from "../middleware/concurrency";
 import { safeMessage } from "../middleware/errorHandler";
+import { detectJurisdiction } from "../rag/jurisdiction";
+import { AMBIGUOUS_JURISDICTION } from "../rag/prompt";
 
 const router = Router();
 router.use(chatBurst, chatDaily, chatAuth, concurrencyGuard);
@@ -52,6 +54,9 @@ router.post("/", async (req, res, next) => {
     const body = gate(req, res);
     if (!body) return;
     const topK = body.top_k ?? retrieval.topK;
+    if (detectJurisdiction(body.question).kind === "ambiguous") {
+      return void res.json({ answer: AMBIGUOUS_JURISDICTION, sources: [], cached: false });
+    }
     const cached = await findCachedAnswer(body.question, topK);
     if (cached) {
       return void res.json({
@@ -75,6 +80,10 @@ router.post("/stream", async (req, res, next) => {
     const body = gate(req, res);
     if (!body) return;
     const topK = body.top_k ?? retrieval.topK;
+    if (detectJurisdiction(body.question).kind === "ambiguous") {
+      res.status(200).set({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" });
+      return void res.end(AMBIGUOUS_JURISDICTION);
+    }
     const cached = await findCachedAnswer(body.question, topK);
     if (!cached && !requireBudget(res)) return;
     const hits = cached?.hits ?? await searchWithRefinement(body.question, topK);
@@ -107,13 +116,14 @@ router.post("/events", async (req, res) => {
   const body = gate(req, res);
   if (!body) return;
   const topK = body.top_k ?? retrieval.topK;
+  const ambiguous = detectJurisdiction(body.question).kind === "ambiguous";
   let cached;
   try {
-    cached = await findCachedAnswer(body.question, topK);
+    cached = ambiguous ? null : await findCachedAnswer(body.question, topK);
   } catch (e) {
     return void res.status(500).json({ error: safeMessage(e) });
   }
-  if (!cached && !requireBudget(res)) return;
+  if (!ambiguous && !cached && !requireBudget(res)) return;
 
   res.status(200).set({
     "Content-Type": "text/event-stream; charset=utf-8",
@@ -134,6 +144,12 @@ router.post("/events", async (req, res) => {
 
   try {
     send("status", { step: "searching", message: "Searching your documents" });
+    if (ambiguous) {
+      send("token", { text: AMBIGUOUS_JURISDICTION });
+      send("done", { elapsed: elapsed() });
+      clearInterval(heartbeat);
+      return void res.end();
+    }
     const hits = cached?.hits ?? await searchWithRefinement(body.question, topK);
     if (body.show_sources) send("sources", sourcesOf(hits));
 

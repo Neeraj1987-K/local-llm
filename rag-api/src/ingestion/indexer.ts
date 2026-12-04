@@ -8,6 +8,7 @@ import { readText } from "./readers";
 import { ocrAvailable } from "./readers/ocr";
 import { embedDocuments } from "../rag/embeddings";
 import { store, swapIndex, readCache, writeCache } from "../rag/store";
+import { inferJurisdiction } from "../rag/jurisdiction";
 
 /** Fingerprint of everything that affects the index. If it changes, we rebuild. */
 async function signature(files: string[]): Promise<string> {
@@ -18,7 +19,7 @@ async function signature(files: string[]): Promise<string> {
   }
   return JSON.stringify({
     parts,
-    settings: [indexing.chunkSize, indexing.overlap, indexing.ocrDpi, indexing.ocrLang, embedding.model, ocrAvailable()],
+    settings: [indexing.chunkSize, indexing.overlap, indexing.ocrDpi, indexing.ocrLang, embedding.model, ocrAvailable(), "jurisdiction-v1"],
   });
 }
 
@@ -36,7 +37,8 @@ async function buildIndex(files: string[]): Promise<Index> {
     console.log(`[${n}/${files.length}] ${path.basename(file)}`);
     const pieces = chunkText(await readText(file, digest));
     if (!pieces.length) { empty.push(path.basename(file)); continue; }
-    for (const text of pieces) chunks.push({ file: path.relative(paths.data, file), text });
+    const relativeFile = path.relative(paths.data, file);
+    for (const text of pieces) chunks.push({ file: relativeFile, text, ...inferJurisdiction(relativeFile, text) });
   }
   if (empty.length) console.warn(`WARNING: no text could be read from ${empty.length} file(s):`, empty.slice(0, 15));
   if (!chunks.length) throw new Error("No text found in any file.");
