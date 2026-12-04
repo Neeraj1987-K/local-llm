@@ -2,9 +2,10 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { retrieval, limits } from "../config";
 import { sourcesOf } from "../rag/retriever";
-import { search } from "../rag/search";
+import { searchWithRefinement } from "../rag/refinedSearch";
 import { buildPrompt, NO_ANSWER } from "../rag/prompt";
 import { ask, streamAnswer, isAbort } from "../rag/claude";
+import { findCachedAnswer, saveAnswerToCache } from "../rag/answerCache";
 import { store, isReady } from "../rag/store";
 import { budgetAvailable } from "../security/budget";
 import { chatAuth } from "../security/auth";
@@ -29,8 +30,13 @@ function gate(req: Request, res: Response) {
     res.status(503).json({ error: store.indexing ? "Index is still being built. Try again shortly." : "Service is not ready." });
     return null;
   }
-  if (!budgetAvailable()) { res.status(503).json({ error: "Service is busy. Please try again later." }); return null; }
   return p.data;
+}
+
+function requireBudget(res: Response): boolean {
+  if (budgetAvailable()) return true;
+  res.status(503).json({ error: "Service is busy. Please try again later." });
+  return false;
 }
 
 /** Abort signal that fires if the client disconnects before we finish. */
@@ -45,10 +51,21 @@ router.post("/", async (req, res, next) => {
   try {
     const body = gate(req, res);
     if (!body) return;
-    const hits = await search(body.question, body.top_k ?? retrieval.topK);
+    const topK = body.top_k ?? retrieval.topK;
+    const cached = await findCachedAnswer(body.question, topK);
+    if (cached) {
+      return void res.json({
+        answer: cached.answer,
+        sources: body.show_sources ? sourcesOf(cached.hits) : [],
+        cached: true,
+      });
+    }
+    if (!requireBudget(res)) return;
+    const hits = await searchWithRefinement(body.question, topK);
     if (!hits.length) return void res.json({ answer: NO_ANSWER, sources: [] });
-    const answer = await ask(buildPrompt(body.question, hits));
-    res.json({ answer, sources: body.show_sources ? sourcesOf(hits) : [] });
+    const result = await ask(buildPrompt(body.question, hits));
+    if (result.complete) await saveAnswerToCache(body.question, result.answer, hits, topK);
+    res.json({ answer: result.answer, sources: body.show_sources ? sourcesOf(hits) : [], cached: false });
   } catch (e) { next(e); }
 });
 
@@ -57,7 +74,10 @@ router.post("/stream", async (req, res, next) => {
   try {
     const body = gate(req, res);
     if (!body) return;
-    const hits = await search(body.question, body.top_k ?? retrieval.topK);
+    const topK = body.top_k ?? retrieval.topK;
+    const cached = await findCachedAnswer(body.question, topK);
+    if (!cached && !requireBudget(res)) return;
+    const hits = cached?.hits ?? await searchWithRefinement(body.question, topK);
     res.status(200).set({
       "Content-Type": "text/plain; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
@@ -65,11 +85,17 @@ router.post("/stream", async (req, res, next) => {
       ...(body.show_sources ? { "X-Sources": sourcesOf(hits).map((s) => encodeURIComponent(s.file)).join(",") } : {}),
     });
     if (!hits.length) return void res.end(NO_ANSWER);
-    await streamAnswer(buildPrompt(body.question, hits), (t) => res.write(t), abortOnClose(res));
+    if (cached) return void res.end(cached.answer);
+    let answer = "";
+    const complete = await streamAnswer(buildPrompt(body.question, hits), (text) => {
+      answer += text;
+      res.write(text);
+    }, abortOnClose(res));
+    if (complete) await saveAnswerToCache(body.question, answer, hits, topK);
     res.end();
   } catch (e) {
     if (res.headersSent) {
-      if (!isAbort(e)) res.write("\n[error]");
+      if (!isAbort(e)) res.write(`\n[${safeMessage(e)}]`);
       return void res.end();
     }
     next(e);
@@ -80,6 +106,14 @@ router.post("/stream", async (req, res, next) => {
 router.post("/events", async (req, res) => {
   const body = gate(req, res);
   if (!body) return;
+  const topK = body.top_k ?? retrieval.topK;
+  let cached;
+  try {
+    cached = await findCachedAnswer(body.question, topK);
+  } catch (e) {
+    return void res.status(500).json({ error: safeMessage(e) });
+  }
+  if (!cached && !requireBudget(res)) return;
 
   res.status(200).set({
     "Content-Type": "text/event-stream; charset=utf-8",
@@ -100,15 +134,22 @@ router.post("/events", async (req, res) => {
 
   try {
     send("status", { step: "searching", message: "Searching your documents" });
-    const hits = await search(body.question, body.top_k ?? retrieval.topK);
+    const hits = cached?.hits ?? await searchWithRefinement(body.question, topK);
     if (body.show_sources) send("sources", sourcesOf(hits));
 
-    if (!hits.length) {
+    if (cached) {
+      send("token", { text: cached.answer });
+    } else if (!hits.length) {
       send("token", { text: NO_ANSWER });
     } else {
       step = "thinking";
       send("status", { step: "thinking", message: "Generating the answer" });
-      await streamAnswer(buildPrompt(body.question, hits), (text) => send("token", { text }), abortOnClose(res));
+      let answer = "";
+      const complete = await streamAnswer(buildPrompt(body.question, hits), (text) => {
+        answer += text;
+        send("token", { text });
+      }, abortOnClose(res));
+      if (complete) await saveAnswerToCache(body.question, answer, hits, topK);
     }
     send("done", { elapsed: elapsed() });
   } catch (e) {

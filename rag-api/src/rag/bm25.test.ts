@@ -14,3 +14,16 @@ test("BM25 ranks exact matching terms above unrelated text", () => {
 test("tokenize removes stop words and ignores one-character terms", () => {
   assert.deepEqual(tokenize("The A policy and revenue"), ["policy", "revenue"]);
 });
+
+test("BM25 prefers rare matching terms and supports repeated query terms", () => {
+  const index = buildBm25([
+    "Alpha common common",
+    "Alpha beta beta beta",
+  ]);
+
+  const repeated = bm25Search(index, "alpha alpha beta");
+  assert.ok((repeated.get(1) ?? 0) > (repeated.get(0) ?? 0));
+
+  const noMatch = bm25Search(index, "unrelated");
+  assert.equal(noMatch.size, 0);
+});

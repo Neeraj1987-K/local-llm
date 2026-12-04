@@ -116,11 +116,16 @@ npm start
 | `CHAT_API_KEYS` | no | Deprecated. `/ask*` is public regardless of this value. |
 | `ALLOWED_ORIGINS` | yes | Comma-separated browser origins allowed by CORS. |
 | `CLAUDE_MODEL` | no | Default `claude-haiku-5-5`. If you change it, update the prices in `config.ts`. |
+| `CLAUDE_MAX_ANSWER_WORDS` | no | Default 600 (allowed 1-2500). The model is instructed to stay within this limit, and the server enforces it. If Claude reaches its internal token ceiling first, the available answer is returned rather than discarded. |
+| `ANSWER_CACHE_MIN_SIMILARITY` | no | Default 0.94. Minimum embedding similarity for reusing a semantically similar completed answer. |
+| `ANSWER_CACHE_MIN_MARGIN` | no | Default 0.04. A similar cached question must beat the next-best match by this margin; exact normalized matches do not use this check. |
 | `DAILY_BUDGET_USD` | no | Default 2. Hard daily cap on Claude spend as seen by this process. |
 | `PORT` | no | Default 8000. |
 | `DATA_DIR` | no | Default `./data`. |
 
 In GitHub Codespaces, store `ANTHROPIC_API_KEY` and `ADMIN_API_KEY` as **Codespaces secrets** instead of in `.env`.
+
+Successful answers and their supporting chunks are cached locally in `DATA_DIR/answer-cache.json` for up to 30 days (maximum 250 entries). Exact question matches are preferred; semantic matches require the configured threshold and margin, identical numeric details, the same document index, model/prompt policy, and `top_k`. When the documents are reindexed, previous answers are ignored. Cache hits bypass Claude and document retrieval; misses follow the normal retrieval flow. Incomplete generations and no-document responses are not cached.
 
 ---
 
@@ -212,7 +217,7 @@ Claude pricing page before relying on numbers. The server's budget counter uses 
 | Change the Claude model | Set `CLAUDE_MODEL`; update `claude.priceInPerToken` and `claude.priceOutPerToken` |
 | Non-English documents | Use a multilingual embedding model in `embedding.model` and add OCR language files to `tessdata/` with `indexing.ocrLang = "eng+xxx"` |
 | Swap the embedding model | Change `embedding.model` (and `queryPrefix` if the model needs a different one). The signature changes, so the index rebuilds automatically. |
-| Change limits | `rateLimits.ts`, `limits` in `config.ts`, `DAILY_BUDGET_USD` |
+| Change limits | `rateLimits.ts`, `limits` in `config.ts`, and `CLAUDE_MAX_ANSWER_WORDS` or `DAILY_BUDGET_USD` |
 | Add a file type | Add its extension to `fileTypes`, a reader in `ingestion/readers/`, and a signature check in `sniffOk` |
 
 How to tune `minScore`: ask 10 questions that are answered in your documents and 10 that are not, look at the

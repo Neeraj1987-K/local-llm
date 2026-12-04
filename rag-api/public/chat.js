@@ -7,7 +7,7 @@
   let controller = null;
   let busy = false;
 
-  // All text is inserted with textContent, never innerHTML, so model or document text can't inject HTML.
+  // Model output is built from text nodes and DOM elements, never interpreted as HTML.
   function addMessage(role, text) {
     const wrap = document.createElement("div");
     wrap.className = "msg " + role;
@@ -44,6 +44,148 @@
     bot.wrap.appendChild(el);
   }
 
+  function appendInline(parent, text) {
+    const pattern = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|__(.+?)__|\*(?!\*)(.+?)\*(?!\*)|_(?!_)(.+?)_(?!_)|`([^`]+)`/g;
+    let last = 0;
+    for (const match of text.matchAll(pattern)) {
+      parent.appendChild(document.createTextNode(text.slice(last, match.index)));
+      if (match[1]) {
+        let url;
+        try { url = new URL(match[2], window.location.href); } catch { url = null; }
+        if (url && ["http:", "https:", "mailto:"].includes(url.protocol)) {
+          const link = document.createElement("a");
+          link.href = url.href;
+          link.textContent = match[1];
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          parent.appendChild(link);
+        } else {
+          parent.appendChild(document.createTextNode(match[0]));
+        }
+      } else {
+        const tag = match[3] || match[4] ? "strong" : match[5] || match[6] ? "em" : "code";
+        const element = document.createElement(tag);
+        element.textContent = match[3] || match[4] || match[5] || match[6] || match[7];
+        parent.appendChild(element);
+      }
+      last = match.index + match[0].length;
+    }
+    parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  function isBlockStart(lines, index) {
+    const line = lines[index];
+    return /^ {0,3}(?:#{1,6}\s|```|>|[-*_]\s*[-*_][-*_]|[-*+]\s+|\d+[.)]\s+)/.test(line) ||
+      (line.includes("|") && /^\s*\|?[-: ]+\|[-|: ]+\|?\s*$/.test(lines[index + 1] ?? ""));
+  }
+
+  function tableCells(line) {
+    return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+  }
+
+  function renderMarkdown(container, markdown) {
+    container.replaceChildren();
+    const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { i++; continue; }
+
+      const fence = line.match(/^ {0,3}```([\w-]*)\s*$/);
+      if (fence) {
+        const code = [];
+        i++;
+        while (i < lines.length && !/^ {0,3}```\s*$/.test(lines[i])) code.push(lines[i++]);
+        if (i < lines.length) i++;
+        const pre = document.createElement("pre");
+        const block = document.createElement("code");
+        if (fence[1]) block.className = `language-${fence[1]}`;
+        block.textContent = code.join("\n");
+        pre.appendChild(block);
+        container.appendChild(pre);
+        continue;
+      }
+
+      const heading = line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+      if (heading) {
+        const element = document.createElement(`h${heading[1].length}`);
+        appendInline(element, heading[2]);
+        container.appendChild(element);
+        i++;
+        continue;
+      }
+
+      if (/^ {0,3}(?:[-*_]\s*){3,}$/.test(line)) {
+        container.appendChild(document.createElement("hr"));
+        i++;
+        continue;
+      }
+
+      if (line.includes("|") && /^\s*\|?[-: ]+\|[-|: ]+\|?\s*$/.test(lines[i + 1] ?? "")) {
+        const table = document.createElement("table");
+        const head = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        for (const cell of tableCells(line)) {
+          const th = document.createElement("th");
+          appendInline(th, cell);
+          headRow.appendChild(th);
+        }
+        head.appendChild(headRow);
+        table.appendChild(head);
+        i += 2;
+        const body = document.createElement("tbody");
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+          const row = document.createElement("tr");
+          for (const cell of tableCells(lines[i++])) {
+            const td = document.createElement("td");
+            appendInline(td, cell);
+            row.appendChild(td);
+          }
+          body.appendChild(row);
+        }
+        table.appendChild(body);
+        container.appendChild(table);
+        continue;
+      }
+
+      const list = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.+)$/);
+      if (list) {
+        const ordered = /^\d/.test(list[2]);
+        const element = document.createElement(ordered ? "ol" : "ul");
+        while (i < lines.length) {
+          const item = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.+)$/);
+          if (!item || /^\d/.test(item[2]) !== ordered) break;
+          const li = document.createElement("li");
+          appendInline(li, item[3]);
+          element.appendChild(li);
+          i++;
+        }
+        container.appendChild(element);
+        continue;
+      }
+
+      if (/^ {0,3}>/.test(line)) {
+        const quote = document.createElement("blockquote");
+        while (i < lines.length && /^ {0,3}>/.test(lines[i])) {
+          const p = document.createElement("p");
+          appendInline(p, lines[i++].replace(/^ {0,3}>\s?/, ""));
+          quote.appendChild(p);
+        }
+        container.appendChild(quote);
+        continue;
+      }
+
+      const paragraph = [];
+      while (i < lines.length && lines[i].trim() && (paragraph.length === 0 || !isBlockStart(lines, i))) {
+        paragraph.push(lines[i++].trim());
+      }
+      const p = document.createElement("p");
+      appendInline(p, paragraph.join(" "));
+      container.appendChild(p);
+    }
+  }
+
   function handleEvent(raw, bot) {
     let event = "message";
     let data = "";
@@ -51,9 +193,9 @@
       if (line.startsWith("event:")) event = line.slice(6).trim();
       else if (line.startsWith("data:")) data += line.slice(5).trim();
     }
-    if (!data) return;
+    if (!data) return false;
     let payload;
-    try { payload = JSON.parse(data); } catch { return; }
+    try { payload = JSON.parse(data); } catch { return false; }
 
     if (event === "status") {
       if (!bot.text) bot.bubble.textContent = payload.message + "…";
@@ -67,12 +209,21 @@
     } else if (event === "done") {
       bot.bubble.classList.remove("typing");
       if (!bot.text) bot.bubble.textContent = "I didn’t get an answer. Please try again.";
-      else renderSources(bot);
+      else {
+        renderMarkdown(bot.bubble, bot.text);
+        renderSources(bot);
+      }
+      scrollDown();
+      return true;
     } else if (event === "error") {
       bot.bubble.classList.remove("typing");
       bot.bubble.classList.add("error");
-      bot.bubble.textContent = payload.message || "Something went wrong. Please try again.";
+      bot.text = [bot.text, payload.message || "Something went wrong. Please try again."]
+        .filter(Boolean).join("\n\n");
+      bot.bubble.textContent = bot.text;
+      return true;
     }
+    return false;
   }
 
   // POST + streaming, so we read the SSE stream by hand (EventSource only supports GET).
@@ -80,16 +231,25 @@
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    let finished = false;
+    const consume = (raw) => { finished = handleEvent(raw, bot) || finished; };
+    const drain = () => {
+      let idx;
+      while ((idx = buffer.indexOf("\n\n")) !== -1) {
+        consume(buffer.slice(0, idx));
+        buffer = buffer.slice(idx + 2);
+      }
+    };
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      let idx;
-      while ((idx = buffer.indexOf("\n\n")) !== -1) {
-        handleEvent(buffer.slice(0, idx), bot);
-        buffer = buffer.slice(idx + 2);
-      }
+      drain();
     }
+    buffer += decoder.decode();
+    drain();
+    if (buffer.trim()) consume(buffer);
+    if (!finished) throw new Error("The answer stream ended before completion. Please try again.");
   }
 
   async function ask(question, bot, signal, allowKeyPrompt = true) {
@@ -133,7 +293,9 @@
         bot.bubble.textContent = bot.text ? bot.text + "\n\n(stopped)" : "(stopped)";
       } else {
         bot.bubble.classList.add("error");
-        bot.bubble.textContent = err.message || "Something went wrong. Please try again.";
+        bot.text = [bot.text, err.message || "Something went wrong. Please try again."]
+          .filter(Boolean).join("\n\n");
+        bot.bubble.textContent = bot.text;
       }
     } finally {
       setBusy(false);

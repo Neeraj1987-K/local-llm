@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
-import { paths } from "../config";
+import { createHash } from "node:crypto";
+import { embedding, paths } from "../config";
 import type { Index } from "../types";
 import { buildBm25, type Bm25 } from "./bm25";
 
@@ -10,6 +11,7 @@ export const store = {
   indexing: false,
   lastError: null as string | null,
   lastIndexed: null as number | null,
+  indexVersion: "",
 };
 
 export const isReady = () =>
@@ -18,6 +20,9 @@ export const isReady = () =>
 /** Replace the index in one synchronous step so queries never see a half-built one. */
 export function swapIndex(idx: Index) {
   store.bm25 = buildBm25(idx.chunks.map((c) => c.text)); // rebuilt in memory on every load; cheap
+  const hash = createHash("sha256").update(embedding.model);
+  for (const chunk of idx.chunks) hash.update(chunk.file).update("\0").update(chunk.text).update("\0");
+  store.indexVersion = hash.digest("hex");
   store.index = idx;
   store.lastIndexed = Date.now();
 }

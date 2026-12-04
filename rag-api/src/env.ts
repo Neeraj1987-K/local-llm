@@ -7,6 +7,9 @@ const schema = z.object({
   CHAT_API_KEYS: z.string().optional(),
   ALLOWED_ORIGINS: z.string().min(1),
   CLAUDE_MODEL: z.string().default("claude-haiku-5-5"),
+  CLAUDE_MAX_ANSWER_WORDS: z.coerce.number().int().min(1).max(2500).default(600),
+  ANSWER_CACHE_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.94),
+  ANSWER_CACHE_MIN_MARGIN: z.coerce.number().min(0).max(1).default(0.04),
   DAILY_BUDGET_USD: z.coerce.number().positive().default(2),
   PORT: z.coerce.number().default(8000),
 });
@@ -26,6 +29,9 @@ export const env = {
   CHAT_API_KEYS: list(e.CHAT_API_KEYS),
   ALLOWED_ORIGINS: list(e.ALLOWED_ORIGINS),
   CLAUDE_MODEL: e.CLAUDE_MODEL,
+  CLAUDE_MAX_ANSWER_WORDS: e.CLAUDE_MAX_ANSWER_WORDS,
+  ANSWER_CACHE_MIN_SIMILARITY: e.ANSWER_CACHE_MIN_SIMILARITY,
+  ANSWER_CACHE_MIN_MARGIN: e.ANSWER_CACHE_MIN_MARGIN,
   DAILY_BUDGET_USD: e.DAILY_BUDGET_USD,
   PORT: e.PORT,
 };

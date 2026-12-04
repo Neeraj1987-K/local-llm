@@ -1,5 +1,6 @@
 import "dotenv/config";
 import path from "node:path";
+import { env } from "./env";
 
 const DATA_DIR = process.env.DATA_DIR ?? "./data";
 
@@ -9,6 +10,7 @@ export const paths = {
   cacheDir: "./cache",
   cacheMeta: "./cache/index.json",
   cacheVecs: "./cache/vecs.bin",
+  answerCache: path.join(DATA_DIR, "answer-cache.json"),
   textCache: "./.text_cache",
   tessdata: "./tessdata",
   modelCache: "./.models",
@@ -41,12 +43,20 @@ export const retrieval = {
 };
 
 export const claude = {
-  maxOutputTokens: 600,
+  maxAnswerWords: env.CLAUDE_MAX_ANSWER_WORDS,
+  maxOutputTokens: Math.min(8192, Math.ceil(env.CLAUDE_MAX_ANSWER_WORDS * 6)),
   timeoutMs: 60_000,
   rewriteModel: "claude-haiku-5-5", // cheap model used only to rewrite search queries
   // Haiku 5.5 prices per token. If you switch CLAUDE_MODEL, update both.
   priceInPerToken: 0.1 / 1_000_000,
   priceOutPerToken: 0.5 / 1_000_000,
+};
+
+export const answerCache = {
+  minSimilarity: env.ANSWER_CACHE_MIN_SIMILARITY,
+  minMargin: env.ANSWER_CACHE_MIN_MARGIN,
+  maxEntries: 250,
+  maxAgeMs: 30 * 24 * 60 * 60 * 1000,
 };
 
 export const limits = {
