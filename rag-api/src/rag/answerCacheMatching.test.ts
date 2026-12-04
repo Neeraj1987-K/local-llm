@@ -29,6 +29,22 @@ test("semantic matches require threshold, margin, and matching numeric details",
   assert.equal(findAnswerCacheMatch([cached], "What was the GST registration fee in 2024?", [0.99, 0], "index-a", "policy-a", 10, 0.94, 0.04), null);
 });
 
+test("learned knowledge rejects semantically similar questions with different GST exact details", () => {
+  const reg1 = entry({
+    question: "What is the requirement in Gujarat for REG-01?",
+    normalizedQuestion: normalizeQuestion("What is the requirement in Gujarat for REG-01?"),
+    jurisdictionKey: "state:Gujarat",
+  });
+  assert.equal(
+    findAnswerCacheMatch([reg1], "What is the requirement in Gujarat for REG-06?", [1, 0], "index-a", "policy-a", 10, 0.94, 0.04, "state:Gujarat"),
+    null
+  );
+  assert.equal(
+    findAnswerCacheMatch([reg1], "Please explain Gujarat REG-01 requirements", [0.99, 0], "index-a", "policy-a", 10, 0.94, 0.04, "state:Gujarat"),
+    reg1
+  );
+});
+
 test("semantic cache rejects low scores, ambiguous candidates, and stale versions", () => {
   const first = entry({ question: "GST registration fee", normalizedQuestion: "gst registration fee" });
   const nearTie = entry({ question: "GST fees for registration", normalizedQuestion: "gst fees for registration" });

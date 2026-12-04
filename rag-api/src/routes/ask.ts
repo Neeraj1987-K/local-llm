@@ -20,6 +20,10 @@ router.use(chatBurst, chatDaily, chatAuth, concurrencyGuard);
 
 const askSchema = z.object({
   question: z.string().trim().min(1).max(limits.maxQuestionChars),
+  history: z.array(z.object({
+    role: z.enum(["user", "assistant"]),
+    content: z.string().trim().min(1).max(3000),
+  })).max(4).optional().default([]),
   top_k: z.number().int().min(1).max(retrieval.maxTopK).optional(),
   show_sources: z.boolean().default(true),
 });
@@ -68,7 +72,7 @@ router.post("/", async (req, res, next) => {
     if (!requireBudget(res)) return;
     const hits = await searchWithRefinement(body.question, topK);
     if (!hits.length) return void res.json({ answer: NO_ANSWER, sources: [] });
-    const result = await ask(buildPrompt(body.question, hits));
+    const result = await ask(buildPrompt(body.question, hits, body.history));
     if (result.complete) await saveAnswerToCache(body.question, result.answer, hits, topK);
     res.json({ answer: result.answer, sources: body.show_sources ? sourcesOf(hits) : [], cached: false });
   } catch (e) { next(e); }
@@ -96,7 +100,7 @@ router.post("/stream", async (req, res, next) => {
     if (!hits.length) return void res.end(NO_ANSWER);
     if (cached) return void res.end(cached.answer);
     let answer = "";
-    const complete = await streamAnswer(buildPrompt(body.question, hits), (text) => {
+    const complete = await streamAnswer(buildPrompt(body.question, hits, body.history), (text) => {
       answer += text;
       res.write(text);
     }, abortOnClose(res));
@@ -161,7 +165,7 @@ router.post("/events", async (req, res) => {
       step = "thinking";
       send("status", { step: "thinking", message: "Generating the answer" });
       let answer = "";
-      const complete = await streamAnswer(buildPrompt(body.question, hits), (text) => {
+      const complete = await streamAnswer(buildPrompt(body.question, hits, body.history), (text) => {
         answer += text;
         send("token", { text });
       }, abortOnClose(res));

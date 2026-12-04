@@ -114,7 +114,8 @@ export async function saveAnswerToCache(question: string, answer: string, hits: 
       entry.topK === topK
     );
     const vector = await embedQuery(question);
-    const next: AnswerCacheEntry = {
+    // Store completed questions as learned knowledge. The same jurisdiction and exact tokens are required for reuse.
+  const next: AnswerCacheEntry = {
       question,
       normalizedQuestion: normalizeQuestion(question),
       answer,

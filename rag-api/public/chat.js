@@ -6,6 +6,7 @@
 
   let controller = null;
   let busy = false;
+  const conversationHistory = [];
 
   // Model output is built from text nodes and DOM elements, never interpreted as HTML.
   function addMessage(role, text) {
@@ -258,7 +259,11 @@
     const res = await fetch("/ask/events", {
       method: "POST",
       headers,
-      body: JSON.stringify({ question, show_sources: true }),
+      body: JSON.stringify({
+        question,
+        show_sources: true,
+        history: conversationHistory.map((turn) => ({ ...turn })),
+      }),
       signal,
     });
     if (!res.ok) {
@@ -287,6 +292,11 @@
     setBusy(true);
     try {
       await ask(question, bot, controller.signal);
+      if (bot.text.trim()) {
+        conversationHistory.push({ role: "user", content: question });
+        conversationHistory.push({ role: "assistant", content: bot.text.trim() });
+        while (conversationHistory.length > 4) conversationHistory.shift();
+      }
     } catch (err) {
       bot.bubble.classList.remove("typing");
       if (err.name === "AbortError") {

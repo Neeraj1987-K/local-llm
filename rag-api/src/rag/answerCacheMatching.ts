@@ -18,7 +18,23 @@ export function normalizeQuestion(question: string): string {
 }
 
 function numericDetails(question: string): string[] {
-  return question.match(/\d+(?:[.,]\d+)*(?:\s*%|\s*[a-z]{1,3})?/giu)?.map((value) => value.replace(/\s+/g, "").toLowerCase()) ?? [];
+  return question.match(/\b\d+(?:[.,]\d+)*%?\b/gu)
+    ?.map((value) => value.replace(/\s+/g, "").toLowerCase())
+    ?? [];
+}
+
+function exactGstDetails(question: string): string[] {
+  const details = new Set<string>();
+  for (const match of question.toUpperCase().matchAll(/\b([0-9]{2})[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][A-Z0-9][A-Z0-9]\b/g)) {
+    details.add(`gstin:${match[0]}`);
+  }
+  for (const match of question.toUpperCase().matchAll(/\b(REG|CMP|GSTR|PCT|ITC|RCM|DRC)[ -]?([0-9]{1,3}[A-Z]?|[A-Z]{1,3})\b/g)) {
+    details.add(`form:${match[1]}-${match[2]}`);
+  }
+  for (const match of question.matchAll(/(?:section|sections)\s+([0-9]+[A-Z]*(?:\s*[-–]\s*[0-9]+[A-Z]*)?)/gi)) {
+    details.add(`section:${match[1].replace(/\s*[-–]\s*/g, "-").toUpperCase()}`);
+  }
+  return [...details].sort();
 }
 
 function cosineSimilarity(a: number[], b: number[]): number {
@@ -52,10 +68,15 @@ export function findAnswerCacheMatch(
   if (exact) return exact;
 
   const numbers = numericDetails(question);
+  const gstDetails = exactGstDetails(question);
   const ranked = valid
     .filter((entry) => {
       const cachedNumbers = numericDetails(entry.question);
-      return numbers.length === cachedNumbers.length && numbers.every((number, i) => number === cachedNumbers[i]);
+      const numbersMatch = numbers.length === cachedNumbers.length && numbers.every((number, i) => number === cachedNumbers[i]);
+      const cachedGstDetails = exactGstDetails(entry.question);
+      const gstDetailsMatch = gstDetails.length === cachedGstDetails.length &&
+        gstDetails.every((detail, i) => detail === cachedGstDetails[i]);
+      return numbersMatch && gstDetailsMatch;
     })
     .map((entry) => ({ entry, score: cosineSimilarity(questionVector, entry.questionVector) }))
     .sort((a, b) => b.score - a.score);
