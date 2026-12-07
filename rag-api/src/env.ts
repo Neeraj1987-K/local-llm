@@ -12,6 +12,7 @@ const schema = z.object({
   ANSWER_CACHE_MIN_MARGIN: z.coerce.number().min(0).max(1).default(0.04),
   DAILY_BUDGET_USD: z.coerce.number().positive().default(2),
   PORT: z.coerce.number().default(8000),
+  DATA_DIR: z.string().min(1).default("./data"),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -34,4 +35,5 @@ export const env = {
   ANSWER_CACHE_MIN_MARGIN: e.ANSWER_CACHE_MIN_MARGIN,
   DAILY_BUDGET_USD: e.DAILY_BUDGET_USD,
   PORT: e.PORT,
+  DATA_DIR: e.DATA_DIR,
 };

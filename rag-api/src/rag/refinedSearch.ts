@@ -6,13 +6,19 @@ import { mergeNewHits } from "./refinement";
 import { detectJurisdiction, type JurisdictionFilter } from "./jurisdiction";
 import { rerankCandidates } from "./reranker";
 import type { ConversationTurn } from "./prompt";
+import type { AnswerFeedback } from "./feedback";
 
 const MAX_REFINEMENT_ROUNDS = 2;
 const MAX_ADDITIONAL_CHUNKS = 6;
 const CHUNKS_PER_ROUND = 3;
 
 /** Search once, then allow at most two targeted evidence-refinement rounds. */
-export async function searchWithRefinement(question: string, topK: number, history: ConversationTurn[] = []) {
+export async function searchWithRefinement(
+  question: string,
+  topK: number,
+  history: ConversationTurn[] = [],
+  feedback: AnswerFeedback[] = []
+) {
   const initial = await search(question, topK, history);
   let hits = initial.hits;
   const context = detectJurisdiction(initial.effectiveQuestion);
@@ -20,7 +26,7 @@ export async function searchWithRefinement(question: string, topK: number, histo
 
   const maxHits = topK + MAX_ADDITIONAL_CHUNKS;
   for (let round = 0; round < MAX_REFINEMENT_ROUNDS && hits.length < maxHits; round++) {
-    const queries = await requestAdditionalQueries(initial.effectiveQuestion, hits);
+    const queries = await requestAdditionalQueries(initial.effectiveQuestion, hits, feedback);
     if (!queries.length) break;
 
     const jurisdiction: JurisdictionFilter = context.kind === "single"

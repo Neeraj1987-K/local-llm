@@ -2,7 +2,7 @@ import "dotenv/config";
 import path from "node:path";
 import { env } from "./env";
 
-const DATA_DIR = process.env.DATA_DIR ?? "./data";
+const DATA_DIR = path.resolve(env.DATA_DIR);
 
 export const paths = {
   data: DATA_DIR,

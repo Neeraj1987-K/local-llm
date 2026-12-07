@@ -27,6 +27,10 @@ const askSchema = z.object({
     role: z.enum(["user", "assistant"]),
     content: z.string().trim().min(1).max(3000),
   })).max(8).optional().default([]),
+  browserFeedback: z.array(z.object({
+    question: z.string().trim().min(1).max(limits.maxQuestionChars),
+    expected: z.string().trim().min(3).max(2_000),
+  })).max(10).optional().default([]),
   top_k: z.number().int().min(1).max(retrieval.maxTopK).optional(),
   show_sources: z.boolean().default(true),
 });
@@ -126,7 +130,7 @@ router.post("/", async (req, res, next) => {
     if (detectJurisdiction(body.question).kind === "ambiguous") {
       return void res.json({ answer: AMBIGUOUS_JURISDICTION, sources: [], cached: false });
     }
-    const feedback = await findRelevantFeedback(body.question);
+    const feedback = await findRelevantFeedback(body.question, undefined, body.browserFeedback);
     const cached = body.history.length || feedback.length ? null : await findCachedAnswer(body.question, topK);
     if (cached) {
       return void res.json({
@@ -136,7 +140,7 @@ router.post("/", async (req, res, next) => {
       });
     }
     if (!requireBudget(res)) return;
-    const prepared = await searchWithRefinement(body.question, topK, body.history);
+    const prepared = await searchWithRefinement(body.question, topK, body.history, feedback);
     const hits = prepared.hits;
     if (!hits.length) return void res.json({ answer: NO_ANSWER, sources: [] });
     const result = await ask(buildPrompt(prepared.effectiveQuestion, hits, body.history, prepared.historySummary, feedback));
@@ -157,12 +161,12 @@ router.post("/stream", async (req, res, next) => {
       res.status(200).set({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" });
       return void res.end(AMBIGUOUS_JURISDICTION);
     }
-    const feedback = await findRelevantFeedback(body.question);
+    const feedback = await findRelevantFeedback(body.question, undefined, body.browserFeedback);
     const cached = body.history.length || feedback.length ? null : await findCachedAnswer(body.question, topK);
     if (!cached && !requireBudget(res)) return;
     const prepared = cached
       ? null
-      : await searchWithRefinement(body.question, topK, body.history);
+      : await searchWithRefinement(body.question, topK, body.history, feedback);
     const hits = cached?.hits ?? prepared?.hits ?? [];
     const effectiveQuestion = prepared?.effectiveQuestion ?? body.question;
     const historySummary = prepared?.historySummary ?? "";
@@ -199,7 +203,7 @@ router.post("/events", async (req, res) => {
   let cached;
   let feedback: AnswerFeedback[] = [];
   try {
-    feedback = ambiguous ? [] : await findRelevantFeedback(body.question);
+    feedback = ambiguous ? [] : await findRelevantFeedback(body.question, undefined, body.browserFeedback);
     cached = ambiguous || body.history.length || feedback.length
       ? null
       : await findCachedAnswer(body.question, topK);
@@ -235,7 +239,7 @@ router.post("/events", async (req, res) => {
     }
     const prepared = cached
       ? null
-      : await searchWithRefinement(body.question, topK, body.history);
+      : await searchWithRefinement(body.question, topK, body.history, feedback);
     const hits = cached?.hits ?? prepared?.hits ?? [];
     const effectiveQuestion = prepared?.effectiveQuestion ?? body.question;
     const historySummary = prepared?.historySummary ?? "";

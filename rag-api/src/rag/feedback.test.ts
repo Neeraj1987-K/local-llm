@@ -38,3 +38,13 @@ test("feedback matches using the requested improvement across jurisdictions and 
     ["registration-punjab"]
   );
 });
+
+test("browser-persisted feedback remains eligible when the server store is empty", () => {
+  assert.deepEqual(
+    rankRelevantFeedback([], "How do I register for GST in Gujarat?", 3, [{
+      question: "How do I register for GST in Punjab?",
+      expected: "For every GST registration question, include the registration steps.",
+    }]).map((entry) => entry.expected),
+    ["For every GST registration question, include the registration steps."]
+  );
+});

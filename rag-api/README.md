@@ -68,6 +68,9 @@ central results are marked as a fallback. Questions that name multiple states re
 
 Relevant response feedback is matched using both the original question and the requested improvement,
 so a recurring preference (for example, including registration steps) can apply across jurisdictions.
+Relevant feedback also guides evidence-refinement searches: if the retrieved passages do not support
+the requested detail, the search can look specifically for the missing evidence. Feedback remains
+guidance only; answers must still be supported by the documents.
 
 ---
 
@@ -141,13 +144,25 @@ npm start
 | `ANSWER_CACHE_MIN_MARGIN` | no | Default 0.04. A similar cached question must beat the next-best match by this margin; exact normalized matches do not use this check. |
 | `DAILY_BUDGET_USD` | no | Default 2. Hard daily cap on Claude spend as seen by this process. |
 | `PORT` | no | Default 8000. |
-| `DATA_DIR` | no | Default `./data`. |
+| `DATA_DIR` | no | Data directory, default `./data` resolved from the server's working directory. In hosting, set this to the absolute path of a persistent volume. The server logs the resolved path at startup. |
+
+### Persisting data on a host
+
+The app stores uploaded/source documents, answer feedback, and the answer cache under `DATA_DIR`.
+The default `./data` directory is suitable for local development, but many hosted containers use
+ephemeral filesystems that are erased on restart or redeploy. Configure the host to mount a persistent
+disk/volume and set `DATA_DIR` to that mount's absolute path (for example, `/var/lib/local-llm/data`).
+The server logs the resolved data directory on startup so you can verify it is using the intended path.
+Keep the same persistent volume attached across deploys and all app instances. If the hosting platform
+does not provide persistent volumes, file-based feedback cannot survive restarts there; use a shared
+persistent database or object store instead.
 
 In GitHub Codespaces, store `ANTHROPIC_API_KEY` and `ADMIN_API_KEY` as **Codespaces secrets** instead of in `.env`.
 
 Successful no-history answers and their supporting chunks are cached separately from document search in `DATA_DIR/answer-cache.json` for up to 30 days (maximum 250 entries). Exact question matches are preferred; semantic matches require the configured threshold and margin, identical numeric details, the same document index, model/prompt policy, and `top_k`. Requests with conversation history bypass and do not write the cache, so a contextual answer cannot leak into a later standalone question. When the documents are reindexed, previous answers are ignored. Incomplete generations and no-document responses are not cached.
 
 Users can submit feedback on each chat response. The original question, displayed answer, and requested improvement are stored locally in `DATA_DIR/answer-feedback.json` (up to 250 entries, retained for 180 days). Relevant feedback is added to future answer prompts as guidance; documents remain the factual source of truth. This is prompt-based learning, not model-weight fine-tuning. Feedback data may contain sensitive text; protect `DATA_DIR` and remove this file to clear the feedback memory.
+The chat UI also keeps recent submitted feedback in that browser's local storage and sends the 10 most recent entries with each question. This preserves feedback across browser refreshes and server restarts on ephemeral hosts for the same browser profile. It does not sync across browsers/devices; use a persistent `DATA_DIR` for shared server-side storage.
 
 Chat citations such as `[doc 1]` link to the original indexed document. Source links are public, like the chat endpoint, and expose the full source file; do not index documents that should remain private.
 

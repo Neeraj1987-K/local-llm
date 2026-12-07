@@ -11,6 +11,8 @@ export type AnswerFeedback = {
   createdAt: number;
 };
 
+export type BrowserFeedback = Pick<AnswerFeedback, "question" | "expected">;
+
 const MAX_ENTRIES = 250;
 const MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 const MAX_RELEVANT = 3;
@@ -74,17 +76,26 @@ export async function saveAnswerFeedback(
 export function rankRelevantFeedback(
   entries: AnswerFeedback[],
   question: string,
-  limit = MAX_RELEVANT
+  limit = MAX_RELEVANT,
+  browserFeedback: BrowserFeedback[] = []
 ): AnswerFeedback[] {
-  if (!entries.length || !question.trim()) return [];
-  const index = buildBm25(entries.map((entry) => `${entry.question}\n${entry.expected}`));
+  if ((!entries.length && !browserFeedback.length) || !question.trim()) return [];
+  const browserEntries: AnswerFeedback[] = browserFeedback.map((entry, index) => ({
+    id: `browser-${index}`,
+    question: entry.question,
+    answer: "",
+    expected: entry.expected,
+    createdAt: Date.now(),
+  }));
+  const candidates = [...entries, ...browserEntries];
+  const index = buildBm25(candidates.map((entry) => `${entry.question}\n${entry.expected}`));
   const scores = bm25Search(index, question);
   const seen = new Set<string>();
   return [...scores.entries()]
     .filter(([, score]) => score > 0)
     .sort((a, b) => b[1] - a[1])
     .flatMap(([id]) => {
-      const entry = entries[id];
+      const entry = candidates[id];
       const key = entry.expected.toLowerCase().replace(/\s+/g, " ").trim();
       if (seen.has(key)) return [];
       seen.add(key);
@@ -93,6 +104,10 @@ export function rankRelevantFeedback(
     .slice(0, limit);
 }
 
-export async function findRelevantFeedback(question: string, limit = MAX_RELEVANT): Promise<AnswerFeedback[]> {
-  return rankRelevantFeedback(await loadFeedback(), question, limit);
+export async function findRelevantFeedback(
+  question: string,
+  limit = MAX_RELEVANT,
+  browserFeedback: BrowserFeedback[] = []
+): Promise<AnswerFeedback[]> {
+  return rankRelevantFeedback(await loadFeedback(), question, limit, browserFeedback);
 }
