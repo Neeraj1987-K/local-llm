@@ -12,14 +12,15 @@ const MAX_REFINEMENT_ROUNDS = 2;
 const MAX_ADDITIONAL_CHUNKS = 6;
 const CHUNKS_PER_ROUND = 3;
 
-/** Search once, then allow at most two targeted evidence-refinement rounds. */
+/** Search once, then allow at most two targeted evidence-refinement rounds guided by applicable feedback. */
 export async function searchWithRefinement(
   question: string,
   topK: number,
   history: ConversationTurn[] = [],
-  feedback: AnswerFeedback[] = []
+  feedbackInput: AnswerFeedback[] | Promise<AnswerFeedback[]> = []
 ) {
-  const initial = await search(question, topK, history);
+  // Feedback selection may still be running; the first search does not need it.
+  const [initial, feedback] = await Promise.all([search(question, topK, history), feedbackInput]);
   let hits = initial.hits;
   const context = detectJurisdiction(initial.effectiveQuestion);
   const centralFallback = initial.centralFallback;
@@ -56,5 +57,6 @@ export async function searchWithRefinement(
     hits: finalHits,
     effectiveQuestion: initial.effectiveQuestion,
     historySummary: initial.historySummary,
+    feedback,
   };
 }

@@ -14,6 +14,7 @@ import { rewriteQuery } from "../rag/claude";
 import { requireAdmin } from "../security/auth";
 import { adminFails } from "../security/rateLimits";
 import { spentTodayUsd } from "../security/budget";
+import { loadFeedback, deleteAnswerFeedback } from "../rag/feedback";
 
 const router = Router();
 
@@ -78,6 +79,32 @@ router.post("/debug/search", adminFails, requireAdmin, async (req, res, next) =>
         text: h.text,
       })),
     });
+  } catch (e) { next(e); }
+});
+
+// Stored feedback (server-side, shared by every device) and the rule the AI derived from each item.
+router.get("/feedback", adminFails, requireAdmin, async (_req, res, next) => {
+  try {
+    res.json({
+      feedback: (await loadFeedback()).map((entry) => ({
+        id: entry.id,
+        created_at: new Date(entry.createdAt).toISOString(),
+        question: entry.question,
+        user_feedback: entry.expected,
+        rule: entry.rule,
+        applies_to: entry.appliesTo,
+        scope: entry.scope,
+      })),
+    });
+  } catch (e) { next(e); }
+});
+
+router.delete("/feedback/:id", adminFails, requireAdmin, async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return void res.status(400).json({ error: "Invalid feedback id." });
+    if (!(await deleteAnswerFeedback(id.data))) return void res.status(404).json({ error: "Feedback not found." });
+    res.json({ deleted: true });
   } catch (e) { next(e); }
 });
 

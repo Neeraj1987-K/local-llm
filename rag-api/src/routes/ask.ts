@@ -4,7 +4,7 @@ import { retrieval, limits, fileTypes, paths } from "../config";
 import { sourcesOf } from "../rag/retriever";
 import { searchWithRefinement } from "../rag/refinedSearch";
 import { buildPrompt, NO_ANSWER } from "../rag/prompt";
-import { ask, streamAnswer, isAbort } from "../rag/claude";
+import { ask, streamAnswer, isAbort, distillFeedback } from "../rag/claude";
 import { findCachedAnswer, saveAnswerToCache } from "../rag/answerCache";
 import { store, isReady } from "../rag/store";
 import { budgetAvailable } from "../security/budget";
@@ -14,7 +14,8 @@ import { concurrencyGuard } from "../middleware/concurrency";
 import { safeMessage } from "../middleware/errorHandler";
 import { detectJurisdiction } from "../rag/jurisdiction";
 import { AMBIGUOUS_JURISDICTION } from "../rag/prompt";
-import { findRelevantFeedback, saveAnswerFeedback, type AnswerFeedback } from "../rag/feedback";
+import { saveAnswerFeedback, type AnswerFeedback } from "../rag/feedback";
+import { selectRelevantFeedback } from "../rag/feedbackSelection";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -27,10 +28,6 @@ const askSchema = z.object({
     role: z.enum(["user", "assistant"]),
     content: z.string().trim().min(1).max(3000),
   })).max(8).optional().default([]),
-  browserFeedback: z.array(z.object({
-    question: z.string().trim().min(1).max(limits.maxQuestionChars),
-    expected: z.string().trim().min(3).max(2_000),
-  })).max(10).optional().default([]),
   top_k: z.number().int().min(1).max(retrieval.maxTopK).optional(),
   show_sources: z.boolean().default(true),
 });
@@ -57,6 +54,27 @@ function abortOnClose(res: Response): AbortSignal {
   const ac = new AbortController();
   res.on("close", () => { if (!res.writableEnded) ac.abort(); });
   return ac.signal;
+}
+
+type AskBody = z.infer<typeof askSchema>;
+
+/** Starts selecting stored feedback for this question. Never rejects: on failure no feedback is applied. */
+function startFeedbackSelection(body: AskBody): Promise<AnswerFeedback[]> {
+  return selectRelevantFeedback(body.question, body.history).catch((error) => {
+    console.warn("[feedback] Could not select feedback for this question.", error);
+    return [];
+  });
+}
+
+/**
+ * A cached answer is reused only for standalone questions that no stored feedback applies to,
+ * so feedback always changes the next relevant answer instead of being bypassed by the cache.
+ */
+async function usableCachedAnswer(body: AskBody, topK: number, feedback: Promise<AnswerFeedback[]>) {
+  if (body.history.length) return null;
+  const cached = await findCachedAnswer(body.question, topK);
+  if (!cached) return null;
+  return (await feedback).length ? null : cached;
 }
 
 const feedbackSchema = z.object({
@@ -110,12 +128,21 @@ router.post("/feedback", async (req, res, next) => {
   const parsed = feedbackSchema.safeParse(req.body);
   if (!parsed.success) return void res.status(400).json({ error: "Invalid feedback." });
   try {
-    const saved = await saveAnswerFeedback(
-      parsed.data.question,
-      parsed.data.answer,
-      parsed.data.expected
-    );
-    res.status(201).json({ saved: true, id: saved.id });
+    const { question, answer, expected } = parsed.data;
+    const distilled = await distillFeedback(question, answer, expected);
+    if (!distilled.accepted) {
+      return void res.status(422).json({
+        error: "This feedback could not be turned into an answering instruction. Please describe what the answer should include or how it should be written.",
+      });
+    }
+    const saved = await saveAnswerFeedback(question, answer, expected, distilled);
+    res.status(201).json({
+      saved: true,
+      id: saved.id,
+      rule: saved.rule,
+      applies_to: saved.appliesTo,
+      scope: saved.scope,
+    });
   } catch (error) {
     next(error);
   }
@@ -130,8 +157,8 @@ router.post("/", async (req, res, next) => {
     if (detectJurisdiction(body.question).kind === "ambiguous") {
       return void res.json({ answer: AMBIGUOUS_JURISDICTION, sources: [], cached: false });
     }
-    const feedback = await findRelevantFeedback(body.question, undefined, body.browserFeedback);
-    const cached = body.history.length || feedback.length ? null : await findCachedAnswer(body.question, topK);
+    const feedbackSelection = startFeedbackSelection(body);
+    const cached = await usableCachedAnswer(body, topK, feedbackSelection);
     if (cached) {
       return void res.json({
         answer: cached.answer,
@@ -140,8 +167,8 @@ router.post("/", async (req, res, next) => {
       });
     }
     if (!requireBudget(res)) return;
-    const prepared = await searchWithRefinement(body.question, topK, body.history, feedback);
-    const hits = prepared.hits;
+    const prepared = await searchWithRefinement(body.question, topK, body.history, feedbackSelection);
+    const { hits, feedback } = prepared;
     if (!hits.length) return void res.json({ answer: NO_ANSWER, sources: [] });
     const result = await ask(buildPrompt(prepared.effectiveQuestion, hits, body.history, prepared.historySummary, feedback));
     if (result.complete && !body.history.length && !feedback.length) {
@@ -161,12 +188,13 @@ router.post("/stream", async (req, res, next) => {
       res.status(200).set({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" });
       return void res.end(AMBIGUOUS_JURISDICTION);
     }
-    const feedback = await findRelevantFeedback(body.question, undefined, body.browserFeedback);
-    const cached = body.history.length || feedback.length ? null : await findCachedAnswer(body.question, topK);
+    const feedbackSelection = startFeedbackSelection(body);
+    const cached = await usableCachedAnswer(body, topK, feedbackSelection);
     if (!cached && !requireBudget(res)) return;
     const prepared = cached
       ? null
-      : await searchWithRefinement(body.question, topK, body.history, feedback);
+      : await searchWithRefinement(body.question, topK, body.history, feedbackSelection);
+    const feedback = prepared?.feedback ?? [];
     const hits = cached?.hits ?? prepared?.hits ?? [];
     const effectiveQuestion = prepared?.effectiveQuestion ?? body.question;
     const historySummary = prepared?.historySummary ?? "";
@@ -201,12 +229,9 @@ router.post("/events", async (req, res) => {
   const topK = body.top_k ?? retrieval.topK;
   const ambiguous = detectJurisdiction(body.question).kind === "ambiguous";
   let cached;
-  let feedback: AnswerFeedback[] = [];
+  const feedbackSelection: Promise<AnswerFeedback[]> = ambiguous ? Promise.resolve([]) : startFeedbackSelection(body);
   try {
-    feedback = ambiguous ? [] : await findRelevantFeedback(body.question, undefined, body.browserFeedback);
-    cached = ambiguous || body.history.length || feedback.length
-      ? null
-      : await findCachedAnswer(body.question, topK);
+    cached = ambiguous ? null : await usableCachedAnswer(body, topK, feedbackSelection);
   } catch (e) {
     return void res.status(500).json({ error: safeMessage(e) });
   }
@@ -239,11 +264,13 @@ router.post("/events", async (req, res) => {
     }
     const prepared = cached
       ? null
-      : await searchWithRefinement(body.question, topK, body.history, feedback);
+      : await searchWithRefinement(body.question, topK, body.history, feedbackSelection);
+    const feedback = prepared?.feedback ?? [];
     const hits = cached?.hits ?? prepared?.hits ?? [];
     const effectiveQuestion = prepared?.effectiveQuestion ?? body.question;
     const historySummary = prepared?.historySummary ?? "";
     if (body.show_sources) send("sources", sourcesOf(hits));
+    if (feedback.length) send("feedback", { applied: feedback.length });
 
     if (cached) {
       send("token", { text: cached.answer });

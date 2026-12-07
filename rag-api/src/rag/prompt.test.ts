@@ -6,7 +6,8 @@ test("system prompt requires precise answers without omitting essential details"
   assert.match(SYSTEM_PROMPT, /fewest words that preserve all facts needed for accuracy/);
   assert.match(SYSTEM_PROMPT, /Do not omit a material qualification just to be brief/);
   assert.match(SYSTEM_PROMPT, /Do not pad the answer/);
-  assert.match(SYSTEM_PROMPT, /Treat relevant answer feedback as an explicit response requirement/);
+  assert.match(SYSTEM_PROMPT, /they come from user feedback and are binding/);
+  assert.match(SYSTEM_PROMPT, /take priority over this prompt's default guidance on brevity/);
 });
 
 test("answer prompt includes only recent turns plus a neutralized summary of older history", () => {
@@ -30,7 +31,7 @@ test("answer prompt includes only recent turns plus a neutralized summary of old
   assert.match(prompt, /recent answer &lt;tag&gt;/);
 });
 
-test("answer prompt includes feedback as guidance beside, not instead of, document evidence", () => {
+test("answer prompt includes AI-processed feedback as binding requirements beside the document evidence", () => {
   const prompt = buildPrompt(
     "What is the registration deadline?",
     [{ file: "rules.md", text: "The deadline is 30 June.", score: 0.9 }],
@@ -41,12 +42,18 @@ test("answer prompt includes feedback as guidance beside, not instead of, docume
       question: "What is the registration deadline?",
       answer: "It is in June.",
       expected: "Include the exact date.",
+      rule: "State the exact date from the documents.",
+      appliesTo: "Any deadline question",
+      scope: "topic",
       createdAt: 1,
     }]
   );
-  assert.match(prompt, /<previous_answer_feedback>/);
-  assert.match(prompt, /Include the exact date/);
+  assert.match(prompt, /<answer_requirements>/);
+  assert.match(prompt, /<requirement number="1" applies_to="Any deadline question">State the exact date from the documents/);
   assert.match(prompt, /The deadline is 30 June/);
+  // The earlier unsatisfactory answer is not repeated, so it cannot anchor the new one.
+  assert.doesNotMatch(prompt, /It is in June/);
+  assert.match(prompt, /check that the answer satisfies every requirement/);
 });
 
 test("answer prompt marks central documents used when a state-specific search found no evidence", () => {
@@ -68,10 +75,13 @@ test("answer prompt applies relevant feedback across jurisdictions without treat
       id: "registration-feedback",
       question: "How do I register for GST in Punjab?",
       answer: "Only a brief summary.",
-      expected: "For every GST registration question, include the registration steps.",
+      expected: "include steps",
+      rule: "For every GST registration question, include the registration steps.",
+      appliesTo: "GST registration questions in any state",
+      scope: "topic",
       createdAt: 1,
     }]
   );
   assert.match(prompt, /For every GST registration question, include the registration steps/);
-  assert.match(SYSTEM_PROMPT, /Apply it to equivalent questions across jurisdictions/);
+  assert.match(SYSTEM_PROMPT, /even when this question differs from the one that produced it/);
 });

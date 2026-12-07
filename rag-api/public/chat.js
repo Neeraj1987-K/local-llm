@@ -7,34 +7,9 @@
   let controller = null;
   let busy = false;
   const conversationHistory = [];
-  const FEEDBACK_STORAGE_KEY = "local-llm-answer-feedback";
-
-  function loadSavedFeedback() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(FEEDBACK_STORAGE_KEY) || "[]");
-      if (!Array.isArray(saved)) return [];
-      return saved.filter((item) =>
-        item &&
-        typeof item.question === "string" &&
-        typeof item.expected === "string"
-      ).slice(0, 50);
-    } catch (error) {
-      console.warn("Could not load saved answer feedback from this browser.", error);
-      return [];
-    }
-  }
-
-  const savedFeedback = loadSavedFeedback();
-
-  function rememberFeedback(item) {
-    savedFeedback.unshift(item);
-    savedFeedback.splice(50);
-    try {
-      localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(savedFeedback));
-    } catch (error) {
-      console.warn("Could not persist answer feedback in this browser.", error);
-    }
-  }
+  // Feedback is stored only on the server so every device gets the same answers.
+  // Remove the copy that earlier versions of this page kept in the browser.
+  try { localStorage.removeItem("local-llm-answer-feedback"); } catch { /* storage unavailable */ }
 
   // Model output is built from text nodes and DOM elements, never interpreted as HTML.
   function addMessage(role, text) {
@@ -194,7 +169,7 @@
       const expected = textarea.value.trim();
       if (expected.length < 3) return;
       submit.disabled = true;
-      status.textContent = "Saving…";
+      status.textContent = "Processing your feedback…";
       status.classList.remove("error");
       try {
         const response = await fetch("/ask/feedback", {
@@ -209,8 +184,9 @@
         let payload = {};
         try { payload = await response.json(); } catch { /* use the generic message */ }
         if (!response.ok) throw new Error(payload.error || "Could not save feedback.");
-        rememberFeedback({ question: bot.question, expected });
-        status.textContent = "Saved. I’ll use this guidance for relevant future answers.";
+        status.textContent = payload.rule
+          ? "Saved. Future related answers will follow this: " + payload.rule
+          : "Saved. Future related answers will follow this guidance.";
         textarea.disabled = true;
         submit.hidden = true;
         toggle.hidden = true;
@@ -453,7 +429,6 @@
         question,
         show_sources: true,
         history: conversationHistory.map((turn) => ({ ...turn })),
-        browserFeedback: savedFeedback.slice(0, 10),
       }),
       signal,
     });

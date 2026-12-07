@@ -15,7 +15,7 @@ const policyVersion = createHash("sha256")
   .update(retrieval.candidatePool.toString())
   .update(claude.maxAnswerWords.toString())
   .update(process.env.CLAUDE_MODEL ?? "")
-  .update("rag-policy-v4-cross-jurisdiction-feedback")
+  .update("rag-policy-v5-ai-processed-feedback")
   .digest("hex");
 
 let loadedEntries: AnswerCacheEntry[] | null = null;
