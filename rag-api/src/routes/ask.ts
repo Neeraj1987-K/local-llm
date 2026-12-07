@@ -7,7 +7,7 @@ import { buildPrompt, NO_ANSWER } from "../rag/prompt";
 import { ask, streamAnswer, isAbort, distillFeedback } from "../rag/claude";
 import { findCachedAnswer, saveAnswerToCache } from "../rag/answerCache";
 import { store, isReady } from "../rag/store";
-import { budgetAvailable } from "../security/budget";
+import { budgetAvailable, tokenUsageToday } from "../security/budget";
 import { chatAuth } from "../security/auth";
 import { chatBurst, chatDaily } from "../security/rateLimits";
 import { concurrencyGuard } from "../middleware/concurrency";
@@ -20,7 +20,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 const router = Router();
+
 router.use(chatBurst, chatDaily, chatAuth, concurrencyGuard);
+
+router.get("/usage", (_req, res) => {
+  res.set("Cache-Control", "no-store").json(tokenUsageToday());
+});
 
 const askSchema = z.object({
   question: z.string().trim().min(1).max(limits.maxQuestionChars),
@@ -293,6 +298,7 @@ router.post("/events", async (req, res) => {
     if (!isAbort(e)) send("error", { message: safeMessage(e) });
   } finally {
     clearInterval(heartbeat);
+    send("usage", tokenUsageToday());
     res.end();
   }
 });

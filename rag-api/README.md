@@ -176,6 +176,8 @@ Errors are always `{ "error": "..." }` with a generic message. Details go only t
 
 **`GET /health`** → `{ "status": "ok" }`
 
+**`GET /ask/usage`** → server-wide Claude input/output token totals and estimated costs using configured model prices for the current UTC day. Counts reset at UTC midnight or when the process restarts.
+
 **`POST /ask`** (JSON)
 Request: `{ "question": string (1-500 chars), "history"?: up to 8 turns, "top_k"?: 1-6, "show_sources"?: boolean (default true) }`
 Response: `{ "answer": string, "sources": [{ "file": string, "score": number, "ids": number[], "url": string }] }`
@@ -185,7 +187,7 @@ Same request. Body is the answer as it is generated. Sources are in the `X-Sourc
 file names, URL-encoded, comma-separated (use `decodeURIComponent` on each).
 
 **`POST /ask/events`** (Server-Sent Events)
-Same request. Events: `status`, `sources`, `heartbeat` (every 3 s), `token` (`{text}`), `done`, `error`.
+Same request. Events: `status`, `sources`, `heartbeat` (every 3 s), `token` (`{text}`), `usage`, `done`, `error`.
 The `sources` event includes `file`, `score`, citation `ids`, and an openable `url`.
 
 **`GET /ask/source?file=<relative-path>`**

@@ -3,6 +3,14 @@
   const form = document.getElementById("form");
   const input = document.getElementById("input");
   const sendBtn = document.getElementById("send");
+  const usageTotal = document.getElementById("usage-total");
+  const usageCost = document.getElementById("usage-cost");
+  const usageInput = document.getElementById("usage-input");
+  const usageOutput = document.getElementById("usage-output");
+  const usageInputCost = document.getElementById("usage-input-cost");
+  const usageOutputCost = document.getElementById("usage-output-cost");
+  const usageCalls = document.getElementById("usage-calls");
+  const usageStatus = document.getElementById("usage-status");
 
   let controller = null;
   let busy = false;
@@ -102,6 +110,30 @@
   function autoGrow() {
     input.style.height = "auto";
     input.style.height = Math.min(input.scrollHeight, 140) + "px";
+  }
+
+  function renderUsage(usage) {
+    const format = (value) => Number(value || 0).toLocaleString();
+    const formatCost = (value) => "$" + Number(value || 0).toFixed(6);
+    usageInput.textContent = format(usage.inputTokens);
+    usageOutput.textContent = format(usage.outputTokens);
+    usageTotal.textContent = format(usage.totalTokens);
+    usageCost.textContent = formatCost(usage.totalCostUsd);
+    usageInputCost.textContent = formatCost(usage.inputCostUsd);
+    usageOutputCost.textContent = formatCost(usage.outputCostUsd);
+    usageCalls.textContent = format(usage.modelCalls);
+    usageStatus.textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
+  async function loadUsage() {
+    try {
+      const response = await fetch("/ask/usage", { cache: "no-store" });
+      if (!response.ok) throw new Error("Usage request failed (" + response.status + ").");
+      renderUsage(await response.json());
+    } catch (error) {
+      usageStatus.textContent = "Usage unavailable.";
+      console.warn("Could not load token usage.", error);
+    }
   }
 
   function renderSources(bot) {
@@ -373,6 +405,8 @@
     } else if (event === "sources") {
       bot.sources = payload;
       renderSources(bot);
+    } else if (event === "usage") {
+      renderUsage(payload);
     } else if (event === "token") {
       bot.text += payload.text;
       for (const character of payload.text) bot.pendingCharacters.push(character);
@@ -492,5 +526,6 @@
   });
 
   addMessage("bot", "Hi! Ask me anything about the documents, and I’ll answer from them.");
+  void loadUsage();
   input.focus();
 })();

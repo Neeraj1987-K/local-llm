@@ -7,20 +7,66 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="chat-page">
-  <main class="chat">
-    <header class="chat-header">
-      <h1>Document Assistant</h1>
-      <p>Ask a question and I’ll answer from our documents.</p>
-    </header>
+  <div class="chat-layout">
+    <main class="chat">
+      <header class="chat-header">
+        <h1>Document Assistant</h1>
+        <p>Ask a question and I’ll answer from our documents.</p>
+      </header>
 
-    <div id="messages" class="messages" aria-live="polite"></div>
+      <div id="messages" class="messages" aria-live="polite"></div>
 
-    <form id="form" class="composer" autocomplete="off">
-      <textarea id="input" rows="1" maxlength="500" placeholder="Ask a question…" aria-label="Your question" required></textarea>
-      <button id="send" type="submit">Send</button>
-    </form>
-    <p class="hint">Answers come only from the uploaded documents and may be incomplete.</p>
-  </main>
+      <form id="form" class="composer" autocomplete="off">
+        <textarea id="input" rows="1" maxlength="500" placeholder="Ask a question…" aria-label="Your question" required></textarea>
+        <button id="send" type="submit">Send</button>
+      </form>
+      <p class="hint">Answers come only from the uploaded documents and may be incomplete.</p>
+    </main>
+
+    <aside class="usage-sidebar" aria-labelledby="usage-title">
+      <div class="usage-heading">
+        <span class="usage-icon" aria-hidden="true">⌁</span>
+        <div>
+          <h2 id="usage-title">Token usage</h2>
+          <p>Today · server-wide</p>
+        </div>
+      </div>
+      <div class="usage-summary">
+        <div class="usage-total">
+          <span class="usage-label">Total tokens</span>
+          <strong id="usage-total">—</strong>
+        </div>
+        <div class="usage-total">
+          <span class="usage-label">Estimated cost</span>
+          <strong id="usage-cost">—</strong>
+        </div>
+      </div>
+      <dl class="usage-metrics">
+        <div>
+          <dt>Input tokens</dt>
+          <dd id="usage-input">—</dd>
+        </div>
+        <div>
+          <dt>Output tokens</dt>
+          <dd id="usage-output">—</dd>
+        </div>
+        <div>
+          <dt>Input cost</dt>
+          <dd id="usage-input-cost">—</dd>
+        </div>
+        <div>
+          <dt>Output cost</dt>
+          <dd id="usage-output-cost">—</dd>
+        </div>
+        <div>
+          <dt>Model calls</dt>
+          <dd id="usage-calls">—</dd>
+        </div>
+      </dl>
+      <p id="usage-status" class="usage-note" aria-live="polite">Loading usage…</p>
+      <p class="usage-footnote">Estimated from configured Claude API prices. Counts all users; resets at UTC midnight or when the server restarts.</p>
+    </aside>
+  </div>
   <script src="/chat.js" defer></script>
 </body>
 </html>

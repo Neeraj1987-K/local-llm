@@ -23,9 +23,10 @@ a { color: var(--accent); }
 h1, h2 { margin: 0; line-height: 1.2; }
 
 /* ---------- user chat ---------- */
+.chat-layout { display: flex; height: 100dvh; min-height: 0; }
 .chat {
-  max-width: 760px; margin: 0 auto; height: 100dvh;
-  display: flex; flex-direction: column; padding: 0 16px;
+  flex: 1 1 auto; min-width: 0; height: 100dvh;
+  display: flex; flex-direction: column; padding: 0 clamp(16px, 3vw, 48px);
 }
 .chat-header { padding: 20px 0 12px; border-bottom: 1px solid var(--border); }
 .chat-header h1 { font-size: 1.25rem; }
@@ -113,6 +114,59 @@ h1, h2 { margin: 0; line-height: 1.2; }
 }
 .composer button.stop { background: var(--danger); color: #fff; }
 .hint { margin: 6px 0 14px; color: var(--muted); font-size: .75rem; text-align: center; }
+
+.usage-sidebar {
+  flex: 0 0 280px; padding: 24px 20px; border-left: 1px solid var(--border);
+  background: var(--card); overflow-y: auto;
+}
+.usage-heading { display: flex; align-items: center; gap: 12px; padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+.usage-icon {
+  display: grid; width: 40px; height: 40px; place-items: center; border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent);
+  font-size: 1.5rem; font-weight: 700;
+}
+.usage-heading h2 { font-size: 1rem; }
+.usage-heading p { margin: 3px 0 0; color: var(--muted); font-size: .78rem; }
+.usage-summary { display: grid; gap: 16px; padding: 22px 0; }
+.usage-total { display: grid; gap: 4px; }
+.usage-label, .usage-metrics dt { color: var(--muted); font-size: .82rem; }
+.usage-total strong { font-size: 1.35rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.usage-summary .usage-total:first-child strong { font-size: 2rem; }
+.usage-metrics { display: grid; gap: 10px; margin: 0; }
+.usage-metrics div {
+  display: flex; justify-content: space-between; gap: 12px; padding: 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+}
+.usage-metrics dd { margin: 0; font-size: .9rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.usage-note { min-height: 1.2em; margin: 14px 0 6px; color: var(--muted); font-size: .78rem; }
+.usage-footnote { margin: 0; color: var(--muted); font-size: .75rem; line-height: 1.5; }
+
+@media (max-width: 680px) {
+  .chat-layout { flex-direction: column; }
+  .usage-sidebar {
+    position: relative; flex: 0 0 auto; order: -1; padding: 10px 14px; border-left: 0;
+    border-bottom: 1px solid var(--border); overflow: visible;
+  }
+  .usage-heading { gap: 8px; padding: 0; border: 0; }
+  .usage-icon { width: 30px; height: 30px; border-radius: 9px; font-size: 1.2rem; }
+  .usage-heading h2 { font-size: .9rem; }
+  .usage-heading p { font-size: .7rem; }
+  .usage-summary { grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 0; }
+  .usage-total { display: flex; align-items: baseline; gap: 5px; }
+  .usage-total strong, .usage-summary .usage-total:first-child strong { font-size: .95rem; }
+  .usage-label { font-size: .68rem; }
+  .usage-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 9px; }
+  .usage-metrics div { padding: 5px 8px; }
+  .usage-metrics dt { font-size: .68rem; }
+  .usage-metrics dd { font-size: .75rem; }
+  .usage-note, .usage-footnote { display: none; }
+  .chat { flex: 1 1 auto; height: auto; min-height: 0; padding: 0 14px; }
+  .chat-header { padding-top: 12px; }
+  .msg { max-width: 94%; }
+}
+@media (max-width: 420px) {
+  .usage-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* ---------- admin ---------- */
 .admin { max-width: 860px; margin: 0 auto; padding: 20px 16px 48px; }
