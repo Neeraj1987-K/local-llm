@@ -11,6 +11,7 @@ export const paths = {
   cacheMeta: "./cache/index.json",
   cacheVecs: "./cache/vecs.bin",
   answerCache: path.join(DATA_DIR, "answer-cache.json"),
+  answerFeedback: path.join(DATA_DIR, "answer-feedback.json"),
   textCache: "./.text_cache",
   tessdata: "./tessdata",
   modelCache: "./.models",

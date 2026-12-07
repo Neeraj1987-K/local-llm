@@ -128,7 +128,7 @@ npm start
 | `CHAT_API_KEYS` | no | Deprecated. `/ask*` is public regardless of this value. |
 | `ALLOWED_ORIGINS` | yes | Comma-separated browser origins allowed by CORS. |
 | `CLAUDE_MODEL` | no | Default `claude-haiku-5-5`. If you change it, update the prices in `config.ts`. |
-| `CLAUDE_MAX_ANSWER_WORDS` | no | Default 2500 (allowed 1-2500). Answers are detailed by default and the server enforces this limit. If Claude reaches its internal token ceiling first, the available answer is returned rather than discarded. |
+| `CLAUDE_MAX_ANSWER_WORDS` | no | Default 600 (allowed 1-2500). Answers use the fewest words needed while preserving important facts and qualifications; the server enforces this maximum. If Claude reaches its internal token ceiling first, the available answer is returned rather than discarded. |
 | `ANSWER_CACHE_MIN_SIMILARITY` | no | Default 0.94. Minimum embedding similarity for reusing a semantically similar completed answer. |
 | `ANSWER_CACHE_MIN_MARGIN` | no | Default 0.04. A similar cached question must beat the next-best match by this margin; exact normalized matches do not use this check. |
 | `DAILY_BUDGET_USD` | no | Default 2. Hard daily cap on Claude spend as seen by this process. |
@@ -138,6 +138,8 @@ npm start
 In GitHub Codespaces, store `ANTHROPIC_API_KEY` and `ADMIN_API_KEY` as **Codespaces secrets** instead of in `.env`.
 
 Successful no-history answers and their supporting chunks are cached separately from document search in `DATA_DIR/answer-cache.json` for up to 30 days (maximum 250 entries). Exact question matches are preferred; semantic matches require the configured threshold and margin, identical numeric details, the same document index, model/prompt policy, and `top_k`. Requests with conversation history bypass and do not write the cache, so a contextual answer cannot leak into a later standalone question. When the documents are reindexed, previous answers are ignored. Incomplete generations and no-document responses are not cached.
+
+Users can submit feedback on each chat response. The original question, displayed answer, and requested improvement are stored locally in `DATA_DIR/answer-feedback.json` (up to 250 entries, retained for 180 days). Relevant feedback is added to future answer prompts as guidance; documents remain the factual source of truth. This is prompt-based learning, not model-weight fine-tuning. Feedback data may contain sensitive text; protect `DATA_DIR` and remove this file to clear the feedback memory.
 
 ---
 
@@ -159,6 +161,10 @@ file names, URL-encoded, comma-separated (use `decodeURIComponent` on each).
 
 **`POST /ask/events`** (Server-Sent Events)
 Same request. Events: `status`, `sources`, `heartbeat` (every 3 s), `token` (`{text}`), `done`, `error`.
+
+**`POST /ask/feedback`** (JSON)
+Request: `{ "question": string, "answer": string, "expected": string }`. Saves a correction or preference
+for future relevant answers. Returns `{ "saved": true, "id": string }`.
 
 All `/ask*` endpoints are protected by: per-IP burst limit (8/min) and daily limit (100/day), a
 concurrent-request cap (5), and the daily budget. Chat access is public.

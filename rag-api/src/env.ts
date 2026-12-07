@@ -7,7 +7,7 @@ const schema = z.object({
   CHAT_API_KEYS: z.string().optional(),
   ALLOWED_ORIGINS: z.string().min(1),
   CLAUDE_MODEL: z.string().default("claude-haiku-5-5"),
-  CLAUDE_MAX_ANSWER_WORDS: z.coerce.number().int().min(1).max(2500).default(2500),
+  CLAUDE_MAX_ANSWER_WORDS: z.coerce.number().int().min(1).max(2500).default(600),
   ANSWER_CACHE_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.94),
   ANSWER_CACHE_MIN_MARGIN: z.coerce.number().min(0).max(1).default(0.04),
   DAILY_BUDGET_USD: z.coerce.number().positive().default(2),

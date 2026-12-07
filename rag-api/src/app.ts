@@ -40,7 +40,7 @@ export function createApp() {
       cb(new Error("Origin not allowed"));
     })
   );
-  app.use(express.json({ limit: "10kb" }));
+  app.use(express.json({ limit: "64kb" }));
   app.use(globalLimiter);
 
   // UI: / -> index.html, /admin -> admin.html

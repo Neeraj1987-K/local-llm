@@ -14,6 +14,7 @@ import { concurrencyGuard } from "../middleware/concurrency";
 import { safeMessage } from "../middleware/errorHandler";
 import { detectJurisdiction } from "../rag/jurisdiction";
 import { AMBIGUOUS_JURISDICTION } from "../rag/prompt";
+import { findRelevantFeedback, saveAnswerFeedback, type AnswerFeedback } from "../rag/feedback";
 
 const router = Router();
 router.use(chatBurst, chatDaily, chatAuth, concurrencyGuard);
@@ -52,6 +53,40 @@ function abortOnClose(res: Response): AbortSignal {
   return ac.signal;
 }
 
+function splitForProgressiveDisplay(text: string, wordsPerChunk = 100): string[] {
+  const words = text.trim().split(/\s+/);
+  const chunks: string[] = [];
+  for (let i = 0; i < words.length; i += wordsPerChunk) {
+    chunks.push(words.slice(i, i + wordsPerChunk).join(" "));
+  }
+  return chunks;
+}
+
+function waitOneSecond(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 1000));
+}
+
+const feedbackSchema = z.object({
+  question: z.string().trim().min(1).max(limits.maxQuestionChars),
+  answer: z.string().trim().min(1).max(15_000),
+  expected: z.string().trim().min(3).max(2_000),
+});
+
+router.post("/feedback", async (req, res, next) => {
+  const parsed = feedbackSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ error: "Invalid feedback." });
+  try {
+    const saved = await saveAnswerFeedback(
+      parsed.data.question,
+      parsed.data.answer,
+      parsed.data.expected
+    );
+    res.status(201).json({ saved: true, id: saved.id });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // POST /ask: full answer as JSON
 router.post("/", async (req, res, next) => {
   try {
@@ -61,7 +96,8 @@ router.post("/", async (req, res, next) => {
     if (detectJurisdiction(body.question).kind === "ambiguous") {
       return void res.json({ answer: AMBIGUOUS_JURISDICTION, sources: [], cached: false });
     }
-    const cached = body.history.length ? null : await findCachedAnswer(body.question, topK);
+    const feedback = await findRelevantFeedback(body.question);
+    const cached = body.history.length || feedback.length ? null : await findCachedAnswer(body.question, topK);
     if (cached) {
       return void res.json({
         answer: cached.answer,
@@ -73,8 +109,10 @@ router.post("/", async (req, res, next) => {
     const prepared = await searchWithRefinement(body.question, topK, body.history);
     const hits = prepared.hits;
     if (!hits.length) return void res.json({ answer: NO_ANSWER, sources: [] });
-    const result = await ask(buildPrompt(prepared.effectiveQuestion, hits, body.history, prepared.historySummary));
-    if (result.complete && !body.history.length) await saveAnswerToCache(body.question, result.answer, hits, topK);
+    const result = await ask(buildPrompt(prepared.effectiveQuestion, hits, body.history, prepared.historySummary, feedback));
+    if (result.complete && !body.history.length && !feedback.length) {
+      await saveAnswerToCache(body.question, result.answer, hits, topK);
+    }
     res.json({ answer: result.answer, sources: body.show_sources ? sourcesOf(hits) : [], cached: false });
   } catch (e) { next(e); }
 });
@@ -89,7 +127,8 @@ router.post("/stream", async (req, res, next) => {
       res.status(200).set({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" });
       return void res.end(AMBIGUOUS_JURISDICTION);
     }
-    const cached = body.history.length ? null : await findCachedAnswer(body.question, topK);
+    const feedback = await findRelevantFeedback(body.question);
+    const cached = body.history.length || feedback.length ? null : await findCachedAnswer(body.question, topK);
     if (!cached && !requireBudget(res)) return;
     const prepared = cached
       ? null
@@ -106,11 +145,11 @@ router.post("/stream", async (req, res, next) => {
     if (!hits.length) return void res.end(NO_ANSWER);
     if (cached) return void res.end(cached.answer);
     let answer = "";
-    const complete = await streamAnswer(buildPrompt(effectiveQuestion, hits, body.history, historySummary), (text) => {
+    const complete = await streamAnswer(buildPrompt(effectiveQuestion, hits, body.history, historySummary, feedback), (text) => {
       answer += text;
       res.write(text);
     }, abortOnClose(res));
-    if (complete && !body.history.length) await saveAnswerToCache(body.question, answer, hits, topK);
+    if (complete && !body.history.length && !feedback.length) await saveAnswerToCache(body.question, answer, hits, topK);
     res.end();
   } catch (e) {
     if (res.headersSent) {
@@ -128,8 +167,12 @@ router.post("/events", async (req, res) => {
   const topK = body.top_k ?? retrieval.topK;
   const ambiguous = detectJurisdiction(body.question).kind === "ambiguous";
   let cached;
+  let feedback: AnswerFeedback[] = [];
   try {
-    cached = ambiguous || body.history.length ? null : await findCachedAnswer(body.question, topK);
+    feedback = ambiguous ? [] : await findRelevantFeedback(body.question);
+    cached = ambiguous || body.history.length || feedback.length
+      ? null
+      : await findCachedAnswer(body.question, topK);
   } catch (e) {
     return void res.status(500).json({ error: safeMessage(e) });
   }
@@ -169,18 +212,25 @@ router.post("/events", async (req, res) => {
     if (body.show_sources) send("sources", sourcesOf(hits));
 
     if (cached) {
-      send("token", { text: cached.answer });
+      const chunks = splitForProgressiveDisplay(cached.answer);
+      for (let i = 0; i < chunks.length; i++) {
+        if (res.writableEnded || res.destroyed) break;
+        send("token", { text: i === 0 ? chunks[i] : ` ${chunks[i]}` });
+        if (i + 1 < chunks.length) await waitOneSecond();
+      }
     } else if (!hits.length) {
       send("token", { text: NO_ANSWER });
     } else {
       step = "thinking";
       send("status", { step: "thinking", message: "Generating the answer" });
       let answer = "";
-      const complete = await streamAnswer(buildPrompt(effectiveQuestion, hits, body.history, historySummary), (text) => {
+      const complete = await streamAnswer(buildPrompt(effectiveQuestion, hits, body.history, historySummary, feedback), (text) => {
         answer += text;
         send("token", { text });
       }, abortOnClose(res));
-      if (complete && !body.history.length) await saveAnswerToCache(body.question, answer, hits, topK);
+      if (complete && !body.history.length && !feedback.length) {
+        await saveAnswerToCache(body.question, answer, hits, topK);
+      }
     }
     send("done", { elapsed: elapsed() });
   } catch (e) {

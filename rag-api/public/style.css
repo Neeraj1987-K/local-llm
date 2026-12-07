@@ -59,10 +59,41 @@ h1, h2 { margin: 0; line-height: 1.2; }
 .msg.bot .bubble a { color: var(--accent); }
 .bubble.typing { color: var(--muted); font-style: italic; }
 .bubble.typing::after { content: " ···"; display: inline-block; animation: typing-pulse 1s ease-in-out infinite; }
+.bubble.streaming::after {
+  content: "";
+  display: inline-block; width: 2px; height: 1em;
+  margin-left: 3px; vertical-align: -0.12em;
+  background: currentColor; animation: typing-pulse 1s steps(1) infinite;
+}
 @keyframes typing-pulse { 50% { opacity: .25; } }
-@media (prefers-reduced-motion: reduce) { .bubble.typing::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .bubble.typing::after, .bubble.streaming::after { animation: none; }
+}
 .bubble.error { color: var(--danger); }
 .sources { margin-top: 4px; font-size: .8rem; color: var(--muted); }
+.answer-feedback { margin-top: 5px; width: min(100%, 440px); }
+.feedback-toggle {
+  padding: 3px 0; border: 0; background: transparent; color: var(--muted);
+  font: inherit; font-size: .8rem; text-decoration: underline; cursor: pointer;
+}
+.feedback-form {
+  display: grid; gap: 8px; margin-top: 8px; padding: 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--card);
+}
+.feedback-form[hidden] { display: none; }
+.feedback-form label { margin: 0; color: var(--text); font-size: .85rem; }
+.feedback-form textarea {
+  display: block; width: 100%; margin-top: 6px; padding: 8px;
+  resize: vertical; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit; font-size: .9rem;
+}
+.feedback-form button {
+  justify-self: start; padding: 7px 12px; border: 0; border-radius: 8px;
+  background: var(--accent); color: var(--accent-text); font: inherit; cursor: pointer;
+}
+.feedback-form button:disabled { opacity: .6; cursor: wait; }
+.feedback-status { margin: 0; color: var(--muted); font-size: .8rem; }
+.feedback-status.error { color: var(--danger); }
 
 .composer { display: flex; gap: 8px; padding: 12px 0 4px; align-items: flex-end; }
 .composer textarea {

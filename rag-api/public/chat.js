@@ -18,11 +18,40 @@
     wrap.appendChild(bubble);
     messagesEl.appendChild(wrap);
     scrollDown();
-    return { wrap, bubble, text: "", sources: [] };
+    return {
+      wrap,
+      bubble,
+      text: "",
+      sources: [],
+      streamTimer: null,
+      lastPaintedLength: 0,
+    };
   }
 
   function scrollDown() {
     messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function setStreamingText(bot) {
+    bot.bubble.classList.remove("typing");
+    bot.bubble.classList.add("streaming");
+    bot.bubble.textContent = bot.text;
+    bot.lastPaintedLength = bot.text.length;
+    scrollDown();
+  }
+
+  function scheduleStreamingPaint(bot) {
+    if (bot.streamTimer) return;
+    bot.streamTimer = setTimeout(() => {
+      bot.streamTimer = null;
+      if (bot.text.length !== bot.lastPaintedLength) setStreamingText(bot);
+    }, 1000);
+  }
+
+  function stopStreamingPaint(bot) {
+    if (bot.streamTimer) clearTimeout(bot.streamTimer);
+    bot.streamTimer = null;
+    bot.bubble.classList.remove("streaming");
   }
 
   function setBusy(value) {
@@ -43,6 +72,77 @@
     el.className = "sources";
     el.textContent = "Sources: " + bot.sources.map((s) => s.file).join(", ");
     bot.wrap.appendChild(el);
+  }
+
+  function renderFeedback(bot) {
+    const feedback = document.createElement("section");
+    feedback.className = "answer-feedback";
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "feedback-toggle";
+    toggle.textContent = "Improve this answer";
+
+    const formEl = document.createElement("form");
+    formEl.className = "feedback-form";
+    formEl.hidden = true;
+
+    const label = document.createElement("label");
+    label.textContent = "What should this answer have included or done differently?";
+    const textarea = document.createElement("textarea");
+    textarea.rows = 3;
+    textarea.maxLength = 2000;
+    textarea.minLength = 3;
+    textarea.required = true;
+    textarea.placeholder = "For example: include the deadline and exceptions; skip the general introduction.";
+    label.appendChild(textarea);
+
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.textContent = "Save feedback";
+    const status = document.createElement("p");
+    status.className = "feedback-status";
+
+    toggle.addEventListener("click", () => {
+      formEl.hidden = !formEl.hidden;
+      toggle.textContent = formEl.hidden ? "Improve this answer" : "Cancel feedback";
+      if (!formEl.hidden) textarea.focus();
+    });
+
+    formEl.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const expected = textarea.value.trim();
+      if (expected.length < 3) return;
+      submit.disabled = true;
+      status.textContent = "Saving…";
+      status.classList.remove("error");
+      try {
+        const response = await fetch("/ask/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            question: bot.question,
+            answer: bot.text,
+            expected,
+          }),
+        });
+        let payload = {};
+        try { payload = await response.json(); } catch { /* use the generic message */ }
+        if (!response.ok) throw new Error(payload.error || "Could not save feedback.");
+        status.textContent = "Saved. I’ll use this guidance for relevant future answers.";
+        textarea.disabled = true;
+        submit.hidden = true;
+        toggle.hidden = true;
+      } catch (error) {
+        status.textContent = error.message || "Could not save feedback. Please try again.";
+        status.classList.add("error");
+        submit.disabled = false;
+      }
+    });
+
+    formEl.append(label, submit, status);
+    feedback.append(toggle, formEl);
+    bot.wrap.appendChild(feedback);
   }
 
   function appendInline(parent, text) {
@@ -203,20 +303,23 @@
     } else if (event === "sources") {
       bot.sources = payload;
     } else if (event === "token") {
-      if (!bot.text) bot.bubble.classList.remove("typing");
       bot.text += payload.text;
-      bot.bubble.textContent = bot.text;
-      scrollDown();
+      bot.streamPending = true;
+      if (!bot.lastPaintedLength) setStreamingText(bot);
+      scheduleStreamingPaint(bot);
     } else if (event === "done") {
+      stopStreamingPaint(bot);
       bot.bubble.classList.remove("typing");
       if (!bot.text) bot.bubble.textContent = "I didn’t get an answer. Please try again.";
       else {
         renderMarkdown(bot.bubble, bot.text);
         renderSources(bot);
+        renderFeedback(bot);
       }
       scrollDown();
       return true;
     } else if (event === "error") {
+      stopStreamingPaint(bot);
       bot.bubble.classList.remove("typing");
       bot.bubble.classList.add("error");
       bot.text = [bot.text, payload.message || "Something went wrong. Please try again."]
@@ -286,6 +389,7 @@
 
     addMessage("user", question);
     const bot = addMessage("bot", "Searching documents…");
+    bot.question = question;
     bot.bubble.classList.add("typing");
 
     controller = new AbortController();
@@ -300,8 +404,10 @@
     } catch (err) {
       bot.bubble.classList.remove("typing");
       if (err.name === "AbortError") {
+        stopStreamingPaint(bot);
         bot.bubble.textContent = bot.text ? bot.text + "\n\n(stopped)" : "(stopped)";
       } else {
+        stopStreamingPaint(bot);
         bot.bubble.classList.add("error");
         bot.text = [bot.text, err.message || "Something went wrong. Please try again."]
           .filter(Boolean).join("\n\n");
