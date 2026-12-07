@@ -4,8 +4,9 @@ A question-answering API over your own documents. It reads PDFs (text-based or s
 plain text files, splits them into chunks, indexes them locally, and answers questions by retrieving the
 most relevant chunks and asking Claude to answer using only those chunks, with source citations.
 
-**The only external service is the Claude API.** Embeddings (the model that turns text into vectors),
-OCR, and the vector index all run inside this Node process, using files on disk.
+**Claude is the only external inference service.** Embeddings, cross-encoder reranking, OCR, and the
+vector index run inside this Node process. The embedding and reranker model files download once and
+are cached locally.
 
 ---
 
@@ -18,21 +19,23 @@ data/*.pdf|txt|md|csv|png|jpg|bmp|webp
    │  listFiles()              ingestion/files.ts       (recursive; symlinks ignored)
    ▼
  hash each file (sha256)       dedupes identical files
-   │  readText()               ingestion/readers/       text cache: .text_cache/<hash>.<ocr|noocr>.txt
+   │  readText()               ingestion/readers/       text cache: .text_cache/<hash>.<ocr|noocr>.v2.txt
    │     ├─ .txt/.md/.csv  → read as UTF-8
    │     ├─ .pdf           → pdf.js text; pages with < 30 chars are rendered and OCR'd
    │     └─ images         → OCR (tesseract.js, local language data)
    ▼
- chunkText()                   ingestion/chunker.ts     ~1200 chars, 150 overlap, breaks on whitespace
+ chunkText()                   ingestion/chunker.ts     heading/paragraph aware; overlap only inside oversized text
+   ▼
+ document summaries            deterministic headings + distributed excerpts, one per file
    ▼
  embedDocuments()              rag/embeddings.ts        bge-small-en-v1.5, 384 dims, normalized
    ▼
  writeCache()                  rag/store.ts             cache/index.json (chunks) + cache/vecs.bin (vectors)
 ```
 
-The index is rebuilt only when a **signature** changes. The signature covers: every file's path, size and
-modified time, the chunk size and overlap, the OCR settings, whether OCR is available, and the embedding
-model name. Otherwise the cache is loaded from disk in seconds.
+The index is rebuilt only when a **signature** changes. The signature covers every file's path, size
+and modified time, the chunking and OCR settings, whether OCR is available, the embedding model, and
+the structure-aware chunking policy. Otherwise the cache is loaded from disk in seconds.
 
 ### Answering (online)
 
@@ -40,14 +43,20 @@ model name. Otherwise the cache is loaded from disk in seconds.
 POST /ask {question}
    │ validate (zod) → check index ready → check daily budget
    ▼
- embedQuery()                  question + the bge query prefix, embedded locally
+ rewriteQuery()                standalone follow-up + compact history summary (Haiku)
    ▼
- retrieve()                    dot product against all vectors, keep top K, drop scores < MIN_SCORE
-   │  no hits → return "I couldn't find that in the documents." WITHOUT calling Claude (free)
+ document shortlist            summary vectors → top 5 files
+   ▼
+ retrieveMany()                BM25 + vector rankings → reciprocal rank fusion → 30 candidates
+   ▼
+ rerankCandidates()            local MS MARCO cross-encoder → top 5 (configurable to 6)
+   ▼
+ refine if needed              up to 2 LLM-directed evidence searches
+   │  no evidence after refinement → return "I couldn't find that in the documents."
    ▼
  buildPrompt()                 chunks wrapped in <doc id= source=> tags, marked as untrusted data
    ▼
- Claude (rag/claude.ts)        system prompt: answer only from documents, cite [doc id], say "don't know"
+ Claude (rag/claude.ts)        answer only from documents and cite [doc id]
    ▼
  { answer, sources: [{file, score}] }
 ```
@@ -64,16 +73,18 @@ POST /ask {question}
 | `src/env.ts` | Validates environment variables and secrets at startup. Stops the process with a clear message if invalid. |
 | `src/types.ts` | Shared TypeScript types. |
 | `src/ingestion/files.ts` | Listing files, hashing, safe upload names, content (magic-byte) checks. |
-| `src/ingestion/chunker.ts` | Text to overlapping chunks. |
+| `src/ingestion/chunker.ts` | Structure-aware chunks with title/section/page context. |
 | `src/ingestion/readers/index.ts` | Chooses a reader by file type and manages the extracted-text cache. |
 | `src/ingestion/readers/pdf.ts` | PDF text extraction with per-page OCR fallback. |
 | `src/ingestion/readers/ocr.ts` | Local OCR worker (tesseract.js). |
 | `src/ingestion/indexer.ts` | Builds, loads and rebuilds the index; computes the signature. |
 | `src/rag/embeddings.ts` | The local embedding model. |
 | `src/rag/store.ts` | The live in-memory index, indexing status, and the disk cache. |
-| `src/rag/retriever.ts` | Similarity search and source summaries. |
+| `src/rag/retriever.ts` | Document shortlisting, hybrid BM25/vector retrieval, and RRF. |
+| `src/rag/reranker.ts` | Local cross-encoder reranking. |
+| `src/rag/evaluation.ts` | Recall@k and answer-accuracy metrics. |
 | `src/rag/prompt.ts` | System prompt and prompt construction. |
-| `src/rag/claude.ts` | The only module that calls the Claude API. |
+| `src/rag/claude.ts` | Query rewriting, optional refinement, answering, and evaluation judging. |
 | `src/security/auth.ts` | Admin key and optional chat keys. |
 | `src/security/rateLimits.ts` | All rate limiters. |
 | `src/security/budget.ts` | Daily spend cap. |
@@ -82,6 +93,7 @@ POST /ask {question}
 | `src/routes/ask.ts` | Public question endpoints. |
 | `src/routes/admin.ts` | Admin endpoints. |
 | `scripts/ingest.ts` | Builds the index without starting the server. |
+| `scripts/evaluate.ts` | Runs retrieval and optional answer-quality evaluations. |
 
 Generated folders (all git-ignored, all safe to delete and regenerate): `cache/`, `.text_cache/`, `.models/`.
 
@@ -116,7 +128,7 @@ npm start
 | `CHAT_API_KEYS` | no | Deprecated. `/ask*` is public regardless of this value. |
 | `ALLOWED_ORIGINS` | yes | Comma-separated browser origins allowed by CORS. |
 | `CLAUDE_MODEL` | no | Default `claude-haiku-5-5`. If you change it, update the prices in `config.ts`. |
-| `CLAUDE_MAX_ANSWER_WORDS` | no | Default 600 (allowed 1-2500). The model is instructed to stay within this limit, and the server enforces it. If Claude reaches its internal token ceiling first, the available answer is returned rather than discarded. |
+| `CLAUDE_MAX_ANSWER_WORDS` | no | Default 2500 (allowed 1-2500). Answers are detailed by default and the server enforces this limit. If Claude reaches its internal token ceiling first, the available answer is returned rather than discarded. |
 | `ANSWER_CACHE_MIN_SIMILARITY` | no | Default 0.94. Minimum embedding similarity for reusing a semantically similar completed answer. |
 | `ANSWER_CACHE_MIN_MARGIN` | no | Default 0.04. A similar cached question must beat the next-best match by this margin; exact normalized matches do not use this check. |
 | `DAILY_BUDGET_USD` | no | Default 2. Hard daily cap on Claude spend as seen by this process. |
@@ -125,7 +137,7 @@ npm start
 
 In GitHub Codespaces, store `ANTHROPIC_API_KEY` and `ADMIN_API_KEY` as **Codespaces secrets** instead of in `.env`.
 
-Successful answers and their supporting chunks are cached locally in `DATA_DIR/answer-cache.json` for up to 30 days (maximum 250 entries). Exact question matches are preferred; semantic matches require the configured threshold and margin, identical numeric details, the same document index, model/prompt policy, and `top_k`. When the documents are reindexed, previous answers are ignored. Cache hits bypass Claude and document retrieval; misses follow the normal retrieval flow. Incomplete generations and no-document responses are not cached.
+Successful no-history answers and their supporting chunks are cached separately from document search in `DATA_DIR/answer-cache.json` for up to 30 days (maximum 250 entries). Exact question matches are preferred; semantic matches require the configured threshold and margin, identical numeric details, the same document index, model/prompt policy, and `top_k`. Requests with conversation history bypass and do not write the cache, so a contextual answer cannot leak into a later standalone question. When the documents are reindexed, previous answers are ignored. Incomplete generations and no-document responses are not cached.
 
 ---
 
@@ -138,7 +150,7 @@ Errors are always `{ "error": "..." }` with a generic message. Details go only t
 **`GET /health`** → `{ "status": "ok" }`
 
 **`POST /ask`** (JSON)
-Request: `{ "question": string (1-500 chars), "top_k"?: 1-8, "show_sources"?: boolean (default true) }`
+Request: `{ "question": string (1-500 chars), "history"?: up to 8 turns, "top_k"?: 1-6, "show_sources"?: boolean (default true) }`
 Response: `{ "answer": string, "sources": [{ "file": string, "score": number }] }`
 
 **`POST /ask/stream`** (plain text stream)
@@ -184,9 +196,9 @@ between instances); `/ask` is public unless `CHAT_API_KEYS` is set; documents ar
 
 ## 6. Cost
 
-Only Claude generation costs money. With defaults (5 chunks of ~300 tokens plus prompt, ~2000 input tokens
-and up to 600 output tokens), a question on Haiku 5.5 costs a fraction of a cent. Check current prices on the
-Claude pricing page before relying on numbers. The server's budget counter uses the prices in `config.ts`.
+Only Claude generation costs money. Detailed answers may use more input and output tokens than earlier
+concise responses. The configured `CLAUDE_MAX_ANSWER_WORDS` limit controls answer length. Check current
+Claude pricing before relying on numbers. The server's budget counter uses the prices in `config.ts`.
 
 ---
 
@@ -201,9 +213,9 @@ Claude pricing page before relying on numbers. The server's budget counter uses 
 - **Codespaces:** keep the forwarded port private unless you must expose it. Idle Codespaces stop and are
   eventually deleted, so keep documents in the repo or another backup. For a client-facing deployment use an
   always-on host with persistent disk and copy the project there.
-- **Fully offline embeddings:** the first run downloads the embedding model from Hugging Face into `.models/`.
-  After that it runs offline. To forbid network access entirely, copy the model files into a local folder and
-  set `allowRemoteModels = false` and `localModelPath` (see the Transformers.js docs).
+- **Fully offline inference:** the first run downloads the embedding and reranker models from Hugging Face
+  into `.models/`. After both models are cached, retrieval and reranking run offline; question rewriting,
+  optional evidence-refinement queries, and answer generation call Claude.
 
 ---
 
@@ -220,8 +232,9 @@ Claude pricing page before relying on numbers. The server's budget counter uses 
 | Change limits | `rateLimits.ts`, `limits` in `config.ts`, and `CLAUDE_MAX_ANSWER_WORDS` or `DAILY_BUDGET_USD` |
 | Add a file type | Add its extension to `fileTypes`, a reader in `ingestion/readers/`, and a signature check in `sniffOk` |
 
-How to tune `minScore`: ask 10 questions that are answered in your documents and 10 that are not, look at the
-`score` values returned, and put the threshold between the two groups.
+How to tune retrieval: prepare the evaluation questions described in [eval/README.md](./eval/README.md),
+run `npm run evaluate`, and inspect Recall@5. Use `--answers --judge` to measure answer correctness
+against the reference answers; these calls use the configured Claude model and budget.
 
 ---
 
@@ -245,13 +258,13 @@ How to tune `minScore`: ask 10 questions that are answered in your documents and
 
 ## 10. Known limitations and future work
 
-- No conversation memory. Follow-up questions like "what about its due date?" retrieve poorly. Fix: a cheap
-  Claude call that rewrites the follow-up into a standalone question before retrieval.
+- The evaluation runner is included, but the 30-50 question gold dataset must be authored from your private documents; see [eval/README.md](./eval/README.md).
+- Chunking detects Markdown headings and paragraphs; tables inside PDFs are still extracted as flat text.
+- Document shortlist size and candidate pool are configurable in `src/config.ts`; a very poor document summary can exclude an otherwise relevant file.
+- The local cross-encoder downloads its model on first use and needs disk space in `.models/`.
 - Every document change re-embeds everything. Fix: per-file embedding cache keyed by file hash.
 - Search is brute force, which is fine up to roughly 100k chunks. Beyond that, use an approximate index.
 - Rate limits and budget are per process. For several instances, move them to Redis.
-- Retrieval is vector-only. Adding keyword search and a reranker would help exact terms and codes.
-- Tables inside PDFs are extracted as flat text.
 - No per-user access control or multi-tenancy.
 - TIFF images are not supported; convert them to PNG first.
 

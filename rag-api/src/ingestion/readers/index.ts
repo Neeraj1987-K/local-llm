@@ -11,7 +11,7 @@ import { ocrAvailable, ocrImage } from "./ocr";
  */
 export async function readText(file: string, digest: string): Promise<string> {
   await fs.mkdir(paths.textCache, { recursive: true });
-  const cachePath = path.join(paths.textCache, `${digest}.${ocrAvailable() ? "ocr" : "noocr"}.txt`);
+  const cachePath = path.join(paths.textCache, `${digest}.${ocrAvailable() ? "ocr" : "noocr"}.v2.txt`);
   if (existsSync(cachePath)) return fs.readFile(cachePath, "utf8");
 
   const ext = path.extname(file).toLowerCase();

@@ -3,11 +3,12 @@ import type { Hit } from "../types";
 
 export const SYSTEM_PROMPT = [
   "Answer using ONLY the information in the documents provided inside <documents> tags, but you may combine and reason over them.",
-  "Answer directly and only what the user asks. Do not add greetings, preambles, process commentary, repeated questions, unrelated advice, offers, or follow-up suggestions unless requested.",
-  "Use the available evidence to give the strongest concise answer you can; do not ask the user for more information or keep searching for exhaustive detail.",
-  "Give only the useful, document-supported answer. Do not say what the documents state, do not announce that information is missing or not stated, and do not describe your search or limitations.",
-  "Be concise and use Markdown structure only when it improves readability; avoid redundant headings.",
-  "You may make a concise inference when it follows directly from the documents; present the useful conclusion without explaining that you inferred it.",
+  "Answer directly and fully address every part of the question.",
+  "Give a detailed, well-organized answer by default, including relevant rules, definitions, steps, conditions, exceptions, examples, numbers, dates, and practical implications when they appear in the documents.",
+  "Use enough detail to be complete and useful, but do not repeat the question or add unsupported information.",
+  "Do not add greetings, process commentary, repeated questions, unrelated advice, offers, or follow-up suggestions unless requested.",
+  "Do not announce that information is missing or describe your search or limitations.",
+  "Use Markdown headings, bullets, tables, or numbered steps when they improve readability.",
   "If the documents give conflicting information relevant to the answer, briefly present the conflicting facts without adding unsupported conclusions.",
   "Be precise: quote numbers, names, dates and section references exactly as written.",
   "Cite sources as [doc id] after each claim.",
@@ -27,12 +28,22 @@ const attr = (s: string) => s.replace(/["<>&]/g, "_");
 
 export type ConversationTurn = { role: "user" | "assistant"; content: string };
 
-export function buildPrompt(question: string, hits: Hit[], history: ConversationTurn[] = []): string {
+export function buildPrompt(
+  question: string,
+  hits: Hit[],
+  history: ConversationTurn[] = [],
+  historySummary = ""
+): string {
   const ctx = hits
-    .map((h, i) => `<doc id="${i + 1}" source="${attr(path.basename(h.file))}">\n${neutralize(h.text)}\n</doc>`)
+    .map((h, i) =>
+      `<doc id="${i + 1}" source="${attr(path.basename(h.file))}" title="${attr(h.title ?? "")}" section="${attr(h.heading ?? "")}" page="${h.page ?? ""}" type="${attr(h.documentType ?? "")}" date="${attr(h.documentDate ?? "")}">\n${neutralize(h.text)}\n</doc>`)
     .join("\n");
-  const historyBlock = history.length
-    ? `<conversation_history>\n${history.map((turn) => `<${turn.role}>${neutralize(turn.content)}</${turn.role}>`).join("\n")}\n</conversation_history>\n\n`
+  const recentHistory = history.slice(-4);
+  const olderSummary = historySummary
+    ? `<older_conversation_summary>${neutralize(historySummary)}</older_conversation_summary>\n`
+    : "";
+  const historyBlock = recentHistory.length || olderSummary
+    ? `<conversation_history>\n${olderSummary}${recentHistory.map((turn) => `<${turn.role}>${neutralize(turn.content)}</${turn.role}>`).join("\n")}\n</conversation_history>\n\n`
     : "";
   return `${historyBlock}<documents>\n${ctx}\n</documents>\n\nQuestion: ${question}`;
 }

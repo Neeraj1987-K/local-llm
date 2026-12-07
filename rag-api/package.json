@@ -8,6 +8,7 @@
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "ingest": "tsx scripts/ingest.ts",
+    "evaluate": "tsx scripts/evaluate.ts",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [],

@@ -23,7 +23,7 @@ const askSchema = z.object({
   history: z.array(z.object({
     role: z.enum(["user", "assistant"]),
     content: z.string().trim().min(1).max(3000),
-  })).max(4).optional().default([]),
+  })).max(8).optional().default([]),
   top_k: z.number().int().min(1).max(retrieval.maxTopK).optional(),
   show_sources: z.boolean().default(true),
 });
@@ -61,7 +61,7 @@ router.post("/", async (req, res, next) => {
     if (detectJurisdiction(body.question).kind === "ambiguous") {
       return void res.json({ answer: AMBIGUOUS_JURISDICTION, sources: [], cached: false });
     }
-    const cached = await findCachedAnswer(body.question, topK);
+    const cached = body.history.length ? null : await findCachedAnswer(body.question, topK);
     if (cached) {
       return void res.json({
         answer: cached.answer,
@@ -70,10 +70,11 @@ router.post("/", async (req, res, next) => {
       });
     }
     if (!requireBudget(res)) return;
-    const hits = await searchWithRefinement(body.question, topK);
+    const prepared = await searchWithRefinement(body.question, topK, body.history);
+    const hits = prepared.hits;
     if (!hits.length) return void res.json({ answer: NO_ANSWER, sources: [] });
-    const result = await ask(buildPrompt(body.question, hits, body.history));
-    if (result.complete) await saveAnswerToCache(body.question, result.answer, hits, topK);
+    const result = await ask(buildPrompt(prepared.effectiveQuestion, hits, body.history, prepared.historySummary));
+    if (result.complete && !body.history.length) await saveAnswerToCache(body.question, result.answer, hits, topK);
     res.json({ answer: result.answer, sources: body.show_sources ? sourcesOf(hits) : [], cached: false });
   } catch (e) { next(e); }
 });
@@ -88,9 +89,14 @@ router.post("/stream", async (req, res, next) => {
       res.status(200).set({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" });
       return void res.end(AMBIGUOUS_JURISDICTION);
     }
-    const cached = await findCachedAnswer(body.question, topK);
+    const cached = body.history.length ? null : await findCachedAnswer(body.question, topK);
     if (!cached && !requireBudget(res)) return;
-    const hits = cached?.hits ?? await searchWithRefinement(body.question, topK);
+    const prepared = cached
+      ? null
+      : await searchWithRefinement(body.question, topK, body.history);
+    const hits = cached?.hits ?? prepared?.hits ?? [];
+    const effectiveQuestion = prepared?.effectiveQuestion ?? body.question;
+    const historySummary = prepared?.historySummary ?? "";
     res.status(200).set({
       "Content-Type": "text/plain; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
@@ -100,11 +106,11 @@ router.post("/stream", async (req, res, next) => {
     if (!hits.length) return void res.end(NO_ANSWER);
     if (cached) return void res.end(cached.answer);
     let answer = "";
-    const complete = await streamAnswer(buildPrompt(body.question, hits, body.history), (text) => {
+    const complete = await streamAnswer(buildPrompt(effectiveQuestion, hits, body.history, historySummary), (text) => {
       answer += text;
       res.write(text);
     }, abortOnClose(res));
-    if (complete) await saveAnswerToCache(body.question, answer, hits, topK);
+    if (complete && !body.history.length) await saveAnswerToCache(body.question, answer, hits, topK);
     res.end();
   } catch (e) {
     if (res.headersSent) {
@@ -123,7 +129,7 @@ router.post("/events", async (req, res) => {
   const ambiguous = detectJurisdiction(body.question).kind === "ambiguous";
   let cached;
   try {
-    cached = ambiguous ? null : await findCachedAnswer(body.question, topK);
+    cached = ambiguous || body.history.length ? null : await findCachedAnswer(body.question, topK);
   } catch (e) {
     return void res.status(500).json({ error: safeMessage(e) });
   }
@@ -154,7 +160,12 @@ router.post("/events", async (req, res) => {
       clearInterval(heartbeat);
       return void res.end();
     }
-    const hits = cached?.hits ?? await searchWithRefinement(body.question, topK);
+    const prepared = cached
+      ? null
+      : await searchWithRefinement(body.question, topK, body.history);
+    const hits = cached?.hits ?? prepared?.hits ?? [];
+    const effectiveQuestion = prepared?.effectiveQuestion ?? body.question;
+    const historySummary = prepared?.historySummary ?? "";
     if (body.show_sources) send("sources", sourcesOf(hits));
 
     if (cached) {
@@ -165,11 +176,11 @@ router.post("/events", async (req, res) => {
       step = "thinking";
       send("status", { step: "thinking", message: "Generating the answer" });
       let answer = "";
-      const complete = await streamAnswer(buildPrompt(body.question, hits, body.history), (text) => {
+      const complete = await streamAnswer(buildPrompt(effectiveQuestion, hits, body.history, historySummary), (text) => {
         answer += text;
         send("token", { text });
       }, abortOnClose(res));
-      if (complete) await saveAnswerToCache(body.question, answer, hits, topK);
+      if (complete && !body.history.length) await saveAnswerToCache(body.question, answer, hits, topK);
     }
     send("done", { elapsed: elapsed() });
   } catch (e) {

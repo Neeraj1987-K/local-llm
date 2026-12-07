@@ -6,7 +6,7 @@ export function tokenize(s: string): string[] {
   const out: string[] = [];
   for (const m of s.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {
     const t = m[0];
-    if (t.length > 1 && !STOP.has(t)) out.push(t);
+    if (!STOP.has(t)) out.push(t);
   }
   return out;
 }

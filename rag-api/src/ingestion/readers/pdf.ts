@@ -33,5 +33,5 @@ export async function readPdf(file: string): Promise<string> {
   } finally {
     await pdf.destroy();
   }
-  return pages.join("\n");
+  return pages.join("\f");
 }

@@ -58,15 +58,22 @@ router.post("/debug/search", adminFails, requireAdmin, async (req, res, next) =>
     if (!p.success) return void res.status(400).json({ error: "Invalid request." });
     if (!isReady()) return void res.status(503).json({ error: "Index not ready." });
 
-    const queries = [p.data.question, ...(await rewriteQuery(p.data.question))]; // tiny Haiku call
+    const rewrite = await rewriteQuery(p.data.question);
+    const queries = [rewrite.standaloneQuery, p.data.question, ...rewrite.queries];
     const hits = await retrieveMany(queries, p.data.top_k, { debug: true });
     res.json({
       queries,
       min_score: retrieval.minScore,
       results: hits.map((h) => ({
         file: h.file,
+        title: h.title ?? null,
+        section: h.heading ?? null,
+        page: h.page ?? null,
+        type: h.documentType ?? null,
+        date: h.documentDate ?? null,
         cosine: round(h.score),
         bm25: h.bm25 ? round(h.bm25) : null,
+        rerank: h.rerankScore === undefined ? null : round(h.rerankScore),
         passes_floor: h.score >= retrieval.minScore,
         text: h.text,
       })),

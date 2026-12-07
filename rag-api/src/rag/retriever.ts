@@ -5,24 +5,82 @@ import { embedQuery } from "./embeddings";
 import { bm25Search } from "./bm25";
 import { store } from "./store";
 import { isStateEligible, type JurisdictionFilter } from "./jurisdiction";
+import { rerankCandidates } from "./reranker";
 
-const POOL = 30;  // candidates taken from each ranking before merging
 const RRF_K = 60; // reciprocal-rank-fusion constant
 
 /**
- * Hybrid retrieval over one or more queries. For every query we rank chunks by vector similarity and
- * by keyword match; all rankings are merged with reciprocal rank fusion. The first query is the user's
- * own wording and counts a little more. A chunk is kept if it is semantically close to ANY query, or is
- * a top keyword match for the original question. debug=true skips that filter.
+ * Shortlist documents using their deterministic summaries, fuse vector and BM25 chunk rankings,
+ * then rerank the candidate pool with a local cross-encoder.
  */
 export async function retrieveMany(
   queries: string[],
   topK = retrieval.topK,
   opts: { debug?: boolean; jurisdiction?: JurisdictionFilter } = {}
 ): Promise<Hit[]> {
-  const { chunks, vecs, dim } = store.index; // snapshot: a swap mid-query can't affect us
+  const { index, bm25: chunkBm25, documentBm25 } = store;
+  const { chunks, vecs, dim, documents, documentVecs } = index;
   const n = chunks.length;
   if (!n || !queries.length) return [];
+
+  const queryVectors = await Promise.all(queries.map(embedQuery));
+  const documentRanking = new Map<number, number>();
+  const docCount = documents.length;
+  const docDim = dim;
+  const fileMetadata = new Map<string, typeof chunks>();
+  for (const chunk of chunks) {
+    const items = fileMetadata.get(chunk.file) ?? [];
+    items.push(chunk);
+    fileMetadata.set(chunk.file, items);
+  }
+  const eligibleFile = (file: string) => {
+    const metadata = fileMetadata.get(file);
+    if (!metadata) return false;
+    if (opts.jurisdiction?.kind === "state") {
+      const states = opts.jurisdiction.states;
+      return metadata.some((chunk) => isStateEligible(chunk, states));
+    }
+    if (opts.jurisdiction?.kind === "central") {
+      return metadata.some((chunk) => chunk.jurisdiction !== "state");
+    }
+    return true;
+  };
+  const eligibleDocumentIds = new Set(documents
+    .map((document, id) => eligibleFile(document.file) ? id : -1)
+    .filter((id) => id >= 0));
+
+  if (docCount > retrieval.documentCount) {
+    for (let qi = 0; qi < queries.length; qi++) {
+      const q = queryVectors[qi];
+      const similarities = Array.from({ length: docCount }, (_, id) => {
+        let score = 0;
+        const offset = id * docDim;
+        for (let d = 0; d < docDim; d++) score += documentVecs[offset + d] * q[d];
+        return { id, score };
+      }).sort((a, b) => b.score - a.score);
+      const keyword = documentBm25
+        ? [...bm25Search(documentBm25, queries[qi]).entries()].sort((a, b) => b[1] - a[1])
+        : [];
+      const weight = qi === 0 ? 1.5 : 1;
+      similarities.filter(({ id }) => eligibleDocumentIds.has(id))
+        .slice(0, retrieval.candidatePool)
+        .forEach(({ id }, rank) =>
+          documentRanking.set(id, (documentRanking.get(id) ?? 0) + weight / (RRF_K + rank + 1)));
+      keyword.filter(([id]) => eligibleDocumentIds.has(id))
+        .slice(0, retrieval.candidatePool)
+        .forEach(([id], rank) =>
+          documentRanking.set(id, (documentRanking.get(id) ?? 0) + weight / (RRF_K + rank + 1)));
+    }
+  }
+  const allowedFiles = docCount <= retrieval.documentCount
+    ? new Set(documents.filter((document) => eligibleFile(document.file)).map((document) => document.file))
+    : new Set([...documentRanking.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, retrieval.documentCount)
+      .map(([id]) => documents[id].file));
+  const candidateIds = Array.from({ length: n }, (_, id) => id)
+    .filter((id) => allowedFiles.has(chunks[id].file));
+  if (!candidateIds.length) return [];
 
   const bestCos = new Float32Array(n).fill(-1); // best cosine across all queries
   const bestKw = new Map<number, number>();     // best BM25 score across all queries
@@ -31,31 +89,43 @@ export async function retrieveMany(
 
   for (let qi = 0; qi < queries.length; qi++) {
     const weight = qi === 0 ? 1.5 : 1;
-    const q = await embedQuery(queries[qi]);
+    const q = queryVectors[qi];
 
-    const cos = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
+    const cos = new Float32Array(n).fill(-1);
+    for (const i of candidateIds) {
       let s = 0;
       const off = i * dim;
       for (let d = 0; d < dim; d++) s += vecs[off + d] * q[d];
       cos[i] = s;
       if (s > bestCos[i]) bestCos[i] = s;
     }
-    const vecRank = Array.from({ length: n }, (_, i) => i).sort((a, b) => cos[b] - cos[a]).slice(0, POOL);
+    const vecRank = candidateIds
+      .slice()
+      .sort((a, b) => cos[b] - cos[a])
+      .slice(0, retrieval.candidatePool);
 
-    const kw = store.bm25 ? bm25Search(store.bm25, queries[qi]) : new Map<number, number>();
-    const kwRank = [...kw.entries()].sort((a, b) => b[1] - a[1]).slice(0, POOL).map(([id]) => id);
+    const kw = chunkBm25 ? bm25Search(chunkBm25, queries[qi]) : new Map<number, number>();
+    const kwRank = [...kw.entries()]
+      .filter(([id]) => allowedFiles.has(chunks[id].file))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, retrieval.candidatePool)
+      .map(([id]) => id);
 
     vecRank.forEach((id, r) => fused.set(id, (fused.get(id) ?? 0) + weight / (RRF_K + r + 1)));
     kwRank.forEach((id, r) => fused.set(id, (fused.get(id) ?? 0) + weight / (RRF_K + r + 1)));
-    for (const [id, s] of kw) if (s > (bestKw.get(id) ?? 0)) bestKw.set(id, s);
+    for (const [id, s] of kw) {
+      if (allowedFiles.has(chunks[id].file) && s > (bestKw.get(id) ?? 0)) bestKw.set(id, s);
+    }
     if (qi === 0) kwRank.slice(0, 3).forEach((id) => topKeyword.add(id));
   }
 
   const jurisdiction = opts.jurisdiction ?? { kind: "all" } as JurisdictionFilter;
+  const combinedQuery = queries.join(" ").toUpperCase();
+  const normalizedQuery = combinedQuery.replace(/[- ]+/g, "-");
 
   for (let id = 0; id < n; id++) {
     const metadata = chunks[id];
+    if (!allowedFiles.has(metadata.file)) continue;
     if (jurisdiction.kind === "state" && !isStateEligible(metadata, jurisdiction.states)) {
       fused.delete(id);
       continue;
@@ -69,8 +139,6 @@ export async function retrieveMany(
       fused.set(id, (fused.get(id) ?? 0) + 0.03);
     }
 
-    const combinedQuery = queries.join(" ").toUpperCase();
-    const normalizedQuery = combinedQuery.replace(/[- ]+/g, "-");
     if (metadata.forms.some((form) => combinedQuery.includes(form) || normalizedQuery.includes(form))) {
       fused.set(id, (fused.get(id) ?? 0) + 0.08);
     }
@@ -87,21 +155,16 @@ export async function retrieveMany(
     ? ranked
     : ranked.filter((id) => bestCos[id] >= retrieval.minScore || topKeyword.has(id));
 
-  const perFile = new Map<string, number>();
-  const selected: number[] = [];
-  for (const id of keep) {
-    const count = perFile.get(chunks[id].file) ?? 0;
-    if (count >= 3) continue;
-    selected.push(id);
-    perFile.set(chunks[id].file, count + 1);
-    if (selected.length >= topK) break;
-  }
-
-  return selected.map((id) => ({
+  const candidateHits: Hit[] = keep.slice(0, retrieval.candidatePool).map((id) => ({
     file: chunks[id].file,
     text: chunks[id].text,
     score: bestCos[id],
     bm25: bestKw.get(id),
+    title: chunks[id].title,
+    heading: chunks[id].heading,
+    page: chunks[id].page,
+    documentType: chunks[id].documentType,
+    documentDate: chunks[id].documentDate,
     jurisdiction: {
       jurisdiction: chunks[id].jurisdiction,
       states: chunks[id].states,
@@ -110,6 +173,17 @@ export async function retrieveMany(
       sections: chunks[id].sections,
     },
   }));
+  const reranked = await rerankCandidates(queries[0], candidateHits);
+  const perFile = new Map<string, number>();
+  const selectedHits: Hit[] = [];
+  for (const hit of reranked) {
+    const count = perFile.get(hit.file) ?? 0;
+    if (count >= 3) continue;
+    selectedHits.push(hit);
+    perFile.set(hit.file, count + 1);
+    if (selectedHits.length >= topK) break;
+  }
+  return selectedHits;
 }
 
 /** Single-query version, kept for convenience. */

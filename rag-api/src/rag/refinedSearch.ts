@@ -4,22 +4,22 @@ import { retrieveMany } from "./retriever";
 import { search } from "./search";
 import { mergeNewHits } from "./refinement";
 import { detectJurisdiction, type JurisdictionFilter } from "./jurisdiction";
+import { rerankCandidates } from "./reranker";
+import type { ConversationTurn } from "./prompt";
 
 const MAX_REFINEMENT_ROUNDS = 2;
 const MAX_ADDITIONAL_CHUNKS = 6;
 const CHUNKS_PER_ROUND = 3;
 
 /** Search once, then allow at most two targeted evidence-refinement rounds. */
-export async function searchWithRefinement(question: string, topK: number): Promise<Hit[]> {
-  const context = detectJurisdiction(question);
-  if (context.kind === "ambiguous") return [];
-
-  let hits = await search(question, topK);
-  if (!hits.length) return hits;
+export async function searchWithRefinement(question: string, topK: number, history: ConversationTurn[] = []) {
+  const initial = await search(question, topK, history);
+  let hits = initial.hits;
+  const context = detectJurisdiction(initial.effectiveQuestion);
 
   const maxHits = topK + MAX_ADDITIONAL_CHUNKS;
   for (let round = 0; round < MAX_REFINEMENT_ROUNDS && hits.length < maxHits; round++) {
-    const queries = await requestAdditionalQueries(question, hits);
+    const queries = await requestAdditionalQueries(initial.effectiveQuestion, hits);
     if (!queries.length) break;
 
     const jurisdiction: JurisdictionFilter = context.kind === "single"
@@ -33,5 +33,18 @@ export async function searchWithRefinement(question: string, topK: number): Prom
     hits = refined;
   }
 
-  return hits;
+  const reranked = await rerankCandidates(initial.effectiveQuestion, hits);
+  const perFile = new Map<string, number>();
+  const finalHits = reranked.filter((hit) => {
+    const count = perFile.get(hit.file) ?? 0;
+    if (count >= 3) return false;
+    perFile.set(hit.file, count + 1);
+    return true;
+  }).slice(0, topK);
+
+  return {
+    hits: finalHits,
+    effectiveQuestion: initial.effectiveQuestion,
+    historySummary: initial.historySummary,
+  };
 }

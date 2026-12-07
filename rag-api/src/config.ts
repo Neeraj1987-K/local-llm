@@ -22,7 +22,7 @@ const PDF = [".pdf"];
 export const fileTypes = { text: TEXT, image: IMAGE, pdf: PDF, all: [...TEXT, ...IMAGE, ...PDF] };
 
 export const indexing = {
-  chunkSize: 1200,      // characters; the embedder reads ~512 tokens, so keep this modest
+  chunkSize: 1200,
   overlap: 150,
   ocrDpi: 150,
   ocrLang: "eng",
@@ -37,9 +37,12 @@ export const embedding = {
 };
 
 export const retrieval = {
-  topK: 10,
-  maxTopK: 14,
+  candidatePool: 30,
+  documentCount: 5,
+  topK: 5,
+  maxTopK: 6,
   minScore: 0.3, // cosine floor, loosened so indirect questions aren't cut off; tune with /debug/search
+  rerankerModel: "Xenova/ms-marco-MiniLM-L-6-v2",
 };
 
 export const claude = {

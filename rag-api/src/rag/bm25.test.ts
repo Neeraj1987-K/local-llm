@@ -11,8 +11,9 @@ test("BM25 ranks exact matching terms above unrelated text", () => {
   assert.ok((results.get(0) ?? 0) > (results.get(1) ?? 0));
 });
 
-test("tokenize removes stop words and ignores one-character terms", () => {
+test("tokenize removes stop words but retains one-character codes and numbers", () => {
   assert.deepEqual(tokenize("The A policy and revenue"), ["policy", "revenue"]);
+  assert.deepEqual(tokenize("Section 9, form X"), ["section", "9", "form", "x"]);
 });
 
 test("BM25 prefers rare matching terms and supports repeated query terms", () => {

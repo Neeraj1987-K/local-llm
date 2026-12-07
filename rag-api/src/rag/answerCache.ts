@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { answerCache as cacheConfig, claude, embedding, paths } from "../config";
+import { answerCache as cacheConfig, claude, embedding, paths, retrieval } from "../config";
 import type { Hit } from "../types";
 import { embedQuery } from "./embeddings";
 import { SYSTEM_PROMPT } from "./prompt";
@@ -11,9 +11,11 @@ import { detectJurisdiction, jurisdictionKey } from "./jurisdiction";
 const policyVersion = createHash("sha256")
   .update(SYSTEM_PROMPT)
   .update(embedding.model)
+  .update(retrieval.rerankerModel)
+  .update(retrieval.candidatePool.toString())
   .update(claude.maxAnswerWords.toString())
   .update(process.env.CLAUDE_MODEL ?? "")
-  .update("jurisdiction-v1")
+  .update("rag-policy-v2-history-safe")
   .digest("hex");
 
 let loadedEntries: AnswerCacheEntry[] | null = null;
@@ -114,8 +116,7 @@ export async function saveAnswerToCache(question: string, answer: string, hits: 
       entry.topK === topK
     );
     const vector = await embedQuery(question);
-    // Store completed questions as learned knowledge. The same jurisdiction and exact tokens are required for reuse.
-  const next: AnswerCacheEntry = {
+    const next: AnswerCacheEntry = {
       question,
       normalizedQuestion: normalizeQuestion(question),
       answer,
