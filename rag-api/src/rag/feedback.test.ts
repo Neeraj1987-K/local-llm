@@ -21,3 +21,20 @@ test("feedback memory selects relevant previous corrections and leaves unrelated
   );
   assert.deepEqual(rankRelevantFeedback(rows, "unrelated cooking question"), []);
 });
+
+test("feedback matches using the requested improvement across jurisdictions and deduplicates repeats", () => {
+  const rows = [
+    {
+      ...feedback("registration-punjab", "How do I register for GST in Punjab?"),
+      expected: "Any GST registration question must include the steps to register.",
+    },
+    {
+      ...feedback("registration-haryana", "How do I register for GST in Haryana?"),
+      expected: "Any GST registration question must include the steps to register.",
+    },
+  ];
+  assert.deepEqual(
+    rankRelevantFeedback(rows, "What are the GST registration steps in Gujarat?").map((entry) => entry.id),
+    ["registration-punjab"]
+  );
+});

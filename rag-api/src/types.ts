@@ -21,6 +21,7 @@ export type Hit = {
   page?: number;
   documentType?: string;
   documentDate?: string;
+  scope?: "central" | "central-fallback";
   jurisdiction?: JurisdictionMetadata;
 };
 export type Index = {
@@ -30,4 +31,4 @@ export type Index = {
   documents: DocumentSummary[];
   documentVecs: Float32Array;
 };
-export type SourceRef = { file: string; score: number };
+export type SourceRef = { file: string; score: number; url: string; ids: number[] };

@@ -16,6 +16,7 @@ export async function searchWithRefinement(question: string, topK: number, histo
   const initial = await search(question, topK, history);
   let hits = initial.hits;
   const context = detectJurisdiction(initial.effectiveQuestion);
+  const centralFallback = initial.centralFallback;
 
   const maxHits = topK + MAX_ADDITIONAL_CHUNKS;
   for (let round = 0; round < MAX_REFINEMENT_ROUNDS && hits.length < maxHits; round++) {
@@ -23,11 +24,14 @@ export async function searchWithRefinement(question: string, topK: number, histo
     if (!queries.length) break;
 
     const jurisdiction: JurisdictionFilter = context.kind === "single"
-      ? (hits[0]?.jurisdiction?.jurisdiction === "central"
+      ? (centralFallback
         ? { kind: "central" }
         : { kind: "state", states: context.states })
       : { kind: "central" };
-    const additions = await retrieveMany(queries, Math.min(CHUNKS_PER_ROUND, maxHits - hits.length), { jurisdiction });
+    const retrieved = await retrieveMany(queries, Math.min(CHUNKS_PER_ROUND, maxHits - hits.length), { jurisdiction });
+    const additions = centralFallback
+      ? retrieved.map((hit) => ({ ...hit, scope: "central-fallback" as const }))
+      : retrieved;
     const refined = mergeNewHits(hits, additions, maxHits);
     if (refined.length === hits.length) break;
     hits = refined;

@@ -41,7 +41,7 @@ export async function retrieveMany(
       return metadata.some((chunk) => isStateEligible(chunk, states));
     }
     if (opts.jurisdiction?.kind === "central") {
-      return metadata.some((chunk) => chunk.jurisdiction !== "state");
+      return metadata.some((chunk) => chunk.jurisdiction === "central");
     }
     return true;
   };
@@ -130,7 +130,7 @@ export async function retrieveMany(
       fused.delete(id);
       continue;
     }
-    if (jurisdiction.kind === "central" && metadata.jurisdiction === "state") {
+    if (jurisdiction.kind === "central" && metadata.jurisdiction !== "central") {
       fused.delete(id);
       continue;
     }
@@ -192,12 +192,19 @@ export const retrieve = (question: string, topK = retrieval.topK, opts: { debug?
 
 /** One entry per file, with its best score. */
 export function sourcesOf(hits: Hit[]): SourceRef[] {
-  const best = new Map<string, number>();
-  for (const h of hits) {
-    const name = path.basename(h.file);
-    best.set(name, Math.max(h.score, best.get(name) ?? -1));
-  }
-  return [...best]
-    .sort((a, b) => b[1] - a[1])
-    .map(([file, score]) => ({ file, score: Math.round(score * 1e4) / 1e4 }));
+  const grouped = new Map<string, { score: number; ids: number[] }>();
+  hits.forEach((hit, index) => {
+    const source = grouped.get(hit.file) ?? { score: -1, ids: [] };
+    source.score = Math.max(source.score, hit.score);
+    source.ids.push(index + 1);
+    grouped.set(hit.file, source);
+  });
+  return [...grouped]
+    .sort((a, b) => b[1].score - a[1].score)
+    .map(([file, source]) => ({
+      file,
+      score: Math.round(source.score * 1e4) / 1e4,
+      ids: source.ids,
+      url: `/ask/source?file=${encodeURIComponent(file)}`,
+    }));
 }

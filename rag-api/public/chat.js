@@ -18,13 +18,23 @@
     wrap.appendChild(bubble);
     messagesEl.appendChild(wrap);
     scrollDown();
+    let resolveDisplay;
+    const displayPromise = new Promise((resolve) => {
+      resolveDisplay = resolve;
+    });
     return {
       wrap,
       bubble,
       text: "",
       sources: [],
+      sourceElement: null,
       streamTimer: null,
-      lastPaintedLength: 0,
+      visibleText: "",
+      pendingCharacters: [],
+      nextCharacterIndex: 0,
+      streamFinished: false,
+      resolveDisplay,
+      displayPromise,
     };
   }
 
@@ -32,26 +42,51 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
-  function setStreamingText(bot) {
-    bot.bubble.classList.remove("typing");
-    bot.bubble.classList.add("streaming");
-    bot.bubble.textContent = bot.text;
-    bot.lastPaintedLength = bot.text.length;
+  function finishDisplayedAnswer(bot) {
+    bot.streamTimer = null;
+    bot.bubble.classList.remove("typing", "streaming");
+    if (!bot.text) {
+      bot.bubble.textContent = "I didn’t get an answer. Please try again.";
+    } else {
+      renderMarkdown(bot.bubble, bot.visibleText, bot.sources);
+      renderSources(bot);
+      renderFeedback(bot);
+    }
     scrollDown();
+    bot.resolveDisplay();
   }
 
-  function scheduleStreamingPaint(bot) {
+  function pumpCharacterStream(bot) {
     if (bot.streamTimer) return;
-    bot.streamTimer = setTimeout(() => {
-      bot.streamTimer = null;
-      if (bot.text.length !== bot.lastPaintedLength) setStreamingText(bot);
-    }, 1000);
+    if (bot.nextCharacterIndex < bot.pendingCharacters.length) {
+      bot.visibleText += bot.pendingCharacters[bot.nextCharacterIndex++];
+      bot.bubble.classList.remove("typing");
+      bot.bubble.classList.add("streaming");
+      bot.bubble.textContent = bot.visibleText;
+      scrollDown();
+      if (bot.nextCharacterIndex === bot.pendingCharacters.length) {
+        bot.pendingCharacters = [];
+        bot.nextCharacterIndex = 0;
+      }
+      bot.streamTimer = setTimeout(() => {
+        bot.streamTimer = null;
+        pumpCharacterStream(bot);
+      }, 12);
+      return;
+    }
+    if (bot.streamFinished) {
+      finishDisplayedAnswer(bot);
+    }
   }
 
-  function stopStreamingPaint(bot) {
+  function stopWordStream(bot, showCompleteText = false) {
     if (bot.streamTimer) clearTimeout(bot.streamTimer);
     bot.streamTimer = null;
-    bot.bubble.classList.remove("streaming");
+    bot.pendingCharacters = [];
+    bot.nextCharacterIndex = 0;
+    bot.bubble.classList.remove("typing", "streaming");
+    if (showCompleteText && bot.text) bot.bubble.textContent = bot.text;
+    bot.resolveDisplay();
   }
 
   function setBusy(value) {
@@ -68,9 +103,26 @@
 
   function renderSources(bot) {
     if (!bot.sources.length) return;
-    const el = document.createElement("div");
-    el.className = "sources";
-    el.textContent = "Sources: " + bot.sources.map((s) => s.file).join(", ");
+    let el = bot.sourceElement;
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "sources";
+      bot.sourceElement = el;
+      bot.wrap.appendChild(el);
+    }
+    el.replaceChildren();
+    const label = document.createElement("span");
+    label.textContent = "Sources: ";
+    el.appendChild(label);
+    for (const source of bot.sources) {
+      const link = document.createElement("a");
+      link.href = source.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      const ids = source.ids.map((id) => `Doc ${id}`).join(", ");
+      link.textContent = `${ids}: ${source.file}`;
+      el.appendChild(link);
+    }
     bot.wrap.appendChild(el);
   }
 
@@ -145,18 +197,31 @@
     bot.wrap.appendChild(feedback);
   }
 
-  function appendInline(parent, text) {
-    const pattern = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|__(.+?)__|\*(?!\*)(.+?)\*(?!\*)|_(?!_)(.+?)_(?!_)|`([^`]+)`/g;
+  function appendInline(parent, text, sources) {
+    const pattern = /\[(?:doc\s+)?(\d+)\]|\[([^\]]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|__(.+?)__|\*(?!\*)(.+?)\*(?!\*)|_(?!_)(.+?)_(?!_)|`([^`]+)`/g;
     let last = 0;
     for (const match of text.matchAll(pattern)) {
       parent.appendChild(document.createTextNode(text.slice(last, match.index)));
       if (match[1]) {
+        const id = Number(match[1]);
+        const source = sources.find((item) => item.ids.includes(id));
+        if (source) {
+          const link = document.createElement("a");
+          link.href = source.url;
+          link.textContent = `Doc ${id}`;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          parent.appendChild(link);
+        } else {
+          parent.appendChild(document.createTextNode(match[0]));
+        }
+      } else if (match[2]) {
         let url;
-        try { url = new URL(match[2], window.location.href); } catch { url = null; }
+        try { url = new URL(match[3], window.location.href); } catch { url = null; }
         if (url && ["http:", "https:", "mailto:"].includes(url.protocol)) {
           const link = document.createElement("a");
           link.href = url.href;
-          link.textContent = match[1];
+          link.textContent = match[2];
           link.target = "_blank";
           link.rel = "noopener noreferrer";
           parent.appendChild(link);
@@ -164,9 +229,9 @@
           parent.appendChild(document.createTextNode(match[0]));
         }
       } else {
-        const tag = match[3] || match[4] ? "strong" : match[5] || match[6] ? "em" : "code";
+        const tag = match[4] || match[5] ? "strong" : match[6] || match[7] ? "em" : "code";
         const element = document.createElement(tag);
-        element.textContent = match[3] || match[4] || match[5] || match[6] || match[7];
+        element.textContent = match[4] || match[5] || match[6] || match[7] || match[8];
         parent.appendChild(element);
       }
       last = match.index + match[0].length;
@@ -184,7 +249,7 @@
     return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
   }
 
-  function renderMarkdown(container, markdown) {
+  function renderMarkdown(container, markdown, sources) {
     container.replaceChildren();
     const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
     let i = 0;
@@ -211,7 +276,7 @@
       const heading = line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
       if (heading) {
         const element = document.createElement(`h${heading[1].length}`);
-        appendInline(element, heading[2]);
+        appendInline(element, heading[2], sources);
         container.appendChild(element);
         i++;
         continue;
@@ -229,7 +294,7 @@
         const headRow = document.createElement("tr");
         for (const cell of tableCells(line)) {
           const th = document.createElement("th");
-          appendInline(th, cell);
+          appendInline(th, cell, sources);
           headRow.appendChild(th);
         }
         head.appendChild(headRow);
@@ -240,7 +305,7 @@
           const row = document.createElement("tr");
           for (const cell of tableCells(lines[i++])) {
             const td = document.createElement("td");
-            appendInline(td, cell);
+            appendInline(td, cell, sources);
             row.appendChild(td);
           }
           body.appendChild(row);
@@ -258,7 +323,7 @@
           const item = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.+)$/);
           if (!item || /^\d/.test(item[2]) !== ordered) break;
           const li = document.createElement("li");
-          appendInline(li, item[3]);
+          appendInline(li, item[3], sources);
           element.appendChild(li);
           i++;
         }
@@ -270,7 +335,7 @@
         const quote = document.createElement("blockquote");
         while (i < lines.length && /^ {0,3}>/.test(lines[i])) {
           const p = document.createElement("p");
-          appendInline(p, lines[i++].replace(/^ {0,3}>\s?/, ""));
+          appendInline(p, lines[i++].replace(/^ {0,3}>\s?/, ""), sources);
           quote.appendChild(p);
         }
         container.appendChild(quote);
@@ -282,7 +347,7 @@
         paragraph.push(lines[i++].trim());
       }
       const p = document.createElement("p");
-      appendInline(p, paragraph.join(" "));
+      appendInline(p, paragraph.join(" "), sources);
       container.appendChild(p);
     }
   }
@@ -302,25 +367,17 @@
       if (!bot.text) bot.bubble.textContent = payload.message + "…";
     } else if (event === "sources") {
       bot.sources = payload;
+      renderSources(bot);
     } else if (event === "token") {
       bot.text += payload.text;
-      bot.streamPending = true;
-      if (!bot.lastPaintedLength) setStreamingText(bot);
-      scheduleStreamingPaint(bot);
+      for (const character of payload.text) bot.pendingCharacters.push(character);
+      pumpCharacterStream(bot);
     } else if (event === "done") {
-      stopStreamingPaint(bot);
-      bot.bubble.classList.remove("typing");
-      if (!bot.text) bot.bubble.textContent = "I didn’t get an answer. Please try again.";
-      else {
-        renderMarkdown(bot.bubble, bot.text);
-        renderSources(bot);
-        renderFeedback(bot);
-      }
-      scrollDown();
+      bot.streamFinished = true;
+      pumpCharacterStream(bot);
       return true;
     } else if (event === "error") {
-      stopStreamingPaint(bot);
-      bot.bubble.classList.remove("typing");
+      stopWordStream(bot, true);
       bot.bubble.classList.add("error");
       bot.text = [bot.text, payload.message || "Something went wrong. Please try again."]
         .filter(Boolean).join("\n\n");
@@ -354,6 +411,7 @@
     drain();
     if (buffer.trim()) consume(buffer);
     if (!finished) throw new Error("The answer stream ended before completion. Please try again.");
+    await bot.displayPromise;
   }
 
   async function ask(question, bot, signal, allowKeyPrompt = true) {
@@ -404,10 +462,10 @@
     } catch (err) {
       bot.bubble.classList.remove("typing");
       if (err.name === "AbortError") {
-        stopStreamingPaint(bot);
+        stopWordStream(bot, true);
         bot.bubble.textContent = bot.text ? bot.text + "\n\n(stopped)" : "(stopped)";
       } else {
-        stopStreamingPaint(bot);
+        stopWordStream(bot, true);
         bot.bubble.classList.add("error");
         bot.text = [bot.text, err.message || "Something went wrong. Please try again."]
           .filter(Boolean).join("\n\n");

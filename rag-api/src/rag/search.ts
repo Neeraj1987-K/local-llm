@@ -3,6 +3,7 @@ import type { Hit } from "../types";
 import { rewriteQuery } from "./claude";
 import { retrieveMany } from "./retriever";
 import { detectJurisdiction } from "./jurisdiction";
+import { rerankCandidates } from "./reranker";
 import type { ConversationTurn } from "./prompt";
 
 const rewriteCache = new Map<string, Awaited<ReturnType<typeof rewriteQuery>>>();
@@ -26,17 +27,37 @@ export async function search(question: string, topK = retrieval.topK, history: C
   const jurisdiction = detectJurisdiction(rewrite.standaloneQuery);
 
   if (jurisdiction.kind === "ambiguous") {
-    return { hits: [] as Hit[], effectiveQuestion: rewrite.standaloneQuery, historySummary: rewrite.historySummary };
+    return {
+      hits: [] as Hit[],
+      effectiveQuestion: rewrite.standaloneQuery,
+      historySummary: rewrite.historySummary,
+      centralFallback: false,
+    };
   }
   if (jurisdiction.kind === "single") {
     const stateHits = await retrieveMany(queries, topK, {
       jurisdiction: { kind: "state", states: jurisdiction.states },
     });
-    if (stateHits.length) {
-      return { hits: stateHits, effectiveQuestion: rewrite.standaloneQuery, historySummary: rewrite.historySummary };
-    }
+    const centralHits = await retrieveMany(queries, topK, { jurisdiction: { kind: "central" } });
+    const supplementalCentralHits = centralHits.map((hit) => ({
+      ...hit,
+      scope: stateHits.length ? "central" as const : "central-fallback" as const,
+    }));
+    const combined = [...stateHits, ...supplementalCentralHits];
+    const reranked = await rerankCandidates(rewrite.standaloneQuery, combined);
+    return {
+      hits: reranked.slice(0, topK),
+      effectiveQuestion: rewrite.standaloneQuery,
+      historySummary: rewrite.historySummary,
+      centralFallback: stateHits.length === 0,
+    };
   }
 
-  const hits = await retrieveMany(queries, topK, { jurisdiction: { kind: "central" } });
-  return { hits, effectiveQuestion: rewrite.standaloneQuery, historySummary: rewrite.historySummary };
+  const centralHits = await retrieveMany(queries, topK, { jurisdiction: { kind: "central" } });
+  return {
+    hits: centralHits,
+    effectiveQuestion: rewrite.standaloneQuery,
+    historySummary: rewrite.historySummary,
+    centralFallback: false,
+  };
 }

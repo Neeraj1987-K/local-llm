@@ -70,7 +70,12 @@ h1, h2 { margin: 0; line-height: 1.2; }
   .bubble.typing::after, .bubble.streaming::after { animation: none; }
 }
 .bubble.error { color: var(--danger); }
-.sources { margin-top: 4px; font-size: .8rem; color: var(--muted); }
+.sources { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: .85rem; color: var(--muted); }
+.sources a {
+  display: inline-block; max-width: 100%; padding: 2px 7px; overflow-wrap: anywhere;
+  border: 1px solid var(--border); border-radius: 6px; color: var(--accent);
+  text-decoration: underline;
+}
 .answer-feedback { margin-top: 5px; width: min(100%, 440px); }
 .feedback-toggle {
   padding: 3px 0; border: 0; background: transparent; color: var(--muted);

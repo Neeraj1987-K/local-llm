@@ -77,13 +77,20 @@ export function rankRelevantFeedback(
   limit = MAX_RELEVANT
 ): AnswerFeedback[] {
   if (!entries.length || !question.trim()) return [];
-  const index = buildBm25(entries.map((entry) => entry.question));
+  const index = buildBm25(entries.map((entry) => `${entry.question}\n${entry.expected}`));
   const scores = bm25Search(index, question);
+  const seen = new Set<string>();
   return [...scores.entries()]
     .filter(([, score]) => score > 0)
     .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
-    .map(([id]) => entries[id]);
+    .flatMap(([id]) => {
+      const entry = entries[id];
+      const key = entry.expected.toLowerCase().replace(/\s+/g, " ").trim();
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [entry];
+    })
+    .slice(0, limit);
 }
 
 export async function findRelevantFeedback(question: string, limit = MAX_RELEVANT): Promise<AnswerFeedback[]> {

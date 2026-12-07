@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { retrieval, limits } from "../config";
+import { retrieval, limits, fileTypes, paths } from "../config";
 import { sourcesOf } from "../rag/retriever";
 import { searchWithRefinement } from "../rag/refinedSearch";
 import { buildPrompt, NO_ANSWER } from "../rag/prompt";
@@ -15,6 +15,8 @@ import { safeMessage } from "../middleware/errorHandler";
 import { detectJurisdiction } from "../rag/jurisdiction";
 import { AMBIGUOUS_JURISDICTION } from "../rag/prompt";
 import { findRelevantFeedback, saveAnswerFeedback, type AnswerFeedback } from "../rag/feedback";
+import fs from "node:fs/promises";
+import path from "node:path";
 
 const router = Router();
 router.use(chatBurst, chatDaily, chatAuth, concurrencyGuard);
@@ -53,23 +55,51 @@ function abortOnClose(res: Response): AbortSignal {
   return ac.signal;
 }
 
-function splitForProgressiveDisplay(text: string, wordsPerChunk = 100): string[] {
-  const words = text.trim().split(/\s+/);
-  const chunks: string[] = [];
-  for (let i = 0; i < words.length; i += wordsPerChunk) {
-    chunks.push(words.slice(i, i + wordsPerChunk).join(" "));
-  }
-  return chunks;
-}
-
-function waitOneSecond(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 1000));
-}
-
 const feedbackSchema = z.object({
   question: z.string().trim().min(1).max(limits.maxQuestionChars),
   answer: z.string().trim().min(1).max(15_000),
   expected: z.string().trim().min(3).max(2_000),
+});
+
+router.get("/source", async (req, res, next) => {
+  const parsed = z.object({ file: z.string().min(1).max(500) }).safeParse(req.query);
+  if (!parsed.success) return void res.status(400).json({ error: "Invalid source reference." });
+
+  const relativeFile = parsed.data.file;
+  if (!store.index.chunks.some((chunk) => chunk.file === relativeFile)) {
+    return void res.status(404).json({ error: "Source document not found." });
+  }
+  if (!fileTypes.all.includes(path.extname(relativeFile).toLowerCase())) {
+    return void res.status(404).json({ error: "Source document not found." });
+  }
+
+  try {
+    const root = await fs.realpath(paths.data);
+    const file = await fs.realpath(path.resolve(root, relativeFile));
+    const relativeToRoot = path.relative(root, file);
+    if (relativeToRoot.startsWith("..") || path.isAbsolute(relativeToRoot)) {
+      return void res.status(404).json({ error: "Source document not found." });
+    }
+    const info = await fs.stat(file);
+    if (!info.isFile()) return void res.status(404).json({ error: "Source document not found." });
+
+    res.set({
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-cache",
+      "Content-Disposition": "inline",
+    });
+    res.type(path.extname(file));
+    res.sendFile(file, (error) => {
+      if (!error) return;
+      if (res.headersSent) res.destroy(error);
+      else next(error);
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return void res.status(404).json({ error: "Source document not found." });
+    }
+    next(error);
+  }
 });
 
 router.post("/feedback", async (req, res, next) => {
@@ -212,12 +242,7 @@ router.post("/events", async (req, res) => {
     if (body.show_sources) send("sources", sourcesOf(hits));
 
     if (cached) {
-      const chunks = splitForProgressiveDisplay(cached.answer);
-      for (let i = 0; i < chunks.length; i++) {
-        if (res.writableEnded || res.destroyed) break;
-        send("token", { text: i === 0 ? chunks[i] : ` ${chunks[i]}` });
-        if (i + 1 < chunks.length) await waitOneSecond();
-      }
+      send("token", { text: cached.answer });
     } else if (!hits.length) {
       send("token", { text: NO_ANSWER });
     } else {

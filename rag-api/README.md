@@ -61,6 +61,14 @@ POST /ask {question}
  { answer, sources: [{file, score}] }
 ```
 
+If a question names one state, retrieval searches that state's documents and also searches central
+documents for relevant national procedures or requirements. Central evidence is labeled separately
+so the answer does not present it as a state-specific rule. If no state-specific evidence is found,
+central results are marked as a fallback. Questions that name multiple states request clarification.
+
+Relevant response feedback is matched using both the original question and the requested improvement,
+so a recurring preference (for example, including registration steps) can apply across jurisdictions.
+
 ---
 
 ## 2. Project layout and responsibilities
@@ -141,6 +149,8 @@ Successful no-history answers and their supporting chunks are cached separately 
 
 Users can submit feedback on each chat response. The original question, displayed answer, and requested improvement are stored locally in `DATA_DIR/answer-feedback.json` (up to 250 entries, retained for 180 days). Relevant feedback is added to future answer prompts as guidance; documents remain the factual source of truth. This is prompt-based learning, not model-weight fine-tuning. Feedback data may contain sensitive text; protect `DATA_DIR` and remove this file to clear the feedback memory.
 
+Chat citations such as `[doc 1]` link to the original indexed document. Source links are public, like the chat endpoint, and expose the full source file; do not index documents that should remain private.
+
 ---
 
 ## 4. API reference
@@ -153,7 +163,7 @@ Errors are always `{ "error": "..." }` with a generic message. Details go only t
 
 **`POST /ask`** (JSON)
 Request: `{ "question": string (1-500 chars), "history"?: up to 8 turns, "top_k"?: 1-6, "show_sources"?: boolean (default true) }`
-Response: `{ "answer": string, "sources": [{ "file": string, "score": number }] }`
+Response: `{ "answer": string, "sources": [{ "file": string, "score": number, "ids": number[], "url": string }] }`
 
 **`POST /ask/stream`** (plain text stream)
 Same request. Body is the answer as it is generated. Sources are in the `X-Sources` response header:
@@ -161,6 +171,10 @@ file names, URL-encoded, comma-separated (use `decodeURIComponent` on each).
 
 **`POST /ask/events`** (Server-Sent Events)
 Same request. Events: `status`, `sources`, `heartbeat` (every 3 s), `token` (`{text}`), `done`, `error`.
+The `sources` event includes `file`, `score`, citation `ids`, and an openable `url`.
+
+**`GET /ask/source?file=<relative-path>`**
+Opens an indexed source file inline. The file must currently be present in the index and under `DATA_DIR`.
 
 **`POST /ask/feedback`** (JSON)
 Request: `{ "question": string, "answer": string, "expected": string }`. Saves a correction or preference
